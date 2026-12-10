@@ -42,8 +42,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .mom/
 .mcp.json
 .claude/
-CLAUDE.md
-AGENTS.md
 .codex/
 
 */.vitepress/*

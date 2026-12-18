@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { FindingStatus, type RuleOutput } from '@maat-tools/contracts';
+import { Ledger } from '@maat-tools/core';
 import {
 	LedgerHarness,
 	runCli,
@@ -36,16 +37,17 @@ async function lastEventForFingerprint(ledgerPath: string, fingerprint: string):
 	return last as Record<string, unknown>;
 }
 
-async function scenarioRevoked(ledger: LedgerHarness, finding: RuleOutput): Promise<string> {
+async function scenarioRevoked(
+	ledger: LedgerHarness,
+	finding: RuleOutput,
+	reason = 'revoked in test',
+): Promise<string> {
 	const fingerprint = await scenarioCandidate(ledger, finding);
 	await ledger.ledger.append({
 		type: FindingStatus.REVOKED,
 		timestamp: new Date().toISOString(),
 		fingerprint,
-		ruleId: finding.ruleId,
-		instanceId: finding.ruleId,
-		message: finding.message,
-		artifacts: finding.artifacts,
+		reason,
 	});
 	return fingerprint;
 }
@@ -127,12 +129,32 @@ describe('maat verify', () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 			const fingerprint = await scenarioCandidate(ledger, FINDING);
 
-			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke'], { config: SAMPLE_CONFIG, env });
+			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke', '--reason', 'false positive'], {
+				config: SAMPLE_CONFIG,
+				env,
+			});
 			expect(result.exitCode).toBe(0);
 			expect(result.stdout).toContain('revoked');
 
 			const event = await lastEventForFingerprint(ledger.path, fingerprint);
 			expect(event.type).toBe('finding.revoked');
+			expect(event.reason).toBe('false positive');
+		},
+		TIMEOUT,
+	);
+
+	test(
+		'--revoke without --reason → exits 1 and keeps finding as candidate',
+		async () => {
+			const env = { MAAT_TEST_LEDGER: ledger.path };
+			const fingerprint = await scenarioCandidate(ledger, FINDING);
+
+			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke'], { config: SAMPLE_CONFIG, env });
+			expect(result.exitCode).toBe(1);
+			expect(stripAnsi(result.stderr)).toContain('requires a reason');
+
+			const event = await lastEventForFingerprint(ledger.path, fingerprint);
+			expect(event.type).toBe('finding.candidate');
 		},
 		TIMEOUT,
 	);
@@ -338,7 +360,13 @@ describe('maat verify', () => {
 
 			const event = await lastEventForFingerprint(ledger.path, fingerprint);
 			expect(event.type).toBe('finding.candidate');
-			expect(event.requiresVerification).toBe(true);
+			expect('requiresVerification' in event).toBe(false);
+
+			const foldedLedger = new Ledger(ledger.storage);
+			await foldedLedger.initialize();
+			const state = await foldedLedger.getFindingByFingerprint(fingerprint);
+			expect(state?.type).toBe('finding.candidate');
+			expect(state?.requiresVerification).toBe(true);
 		},
 		TIMEOUT,
 	);

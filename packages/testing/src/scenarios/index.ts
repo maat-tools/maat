@@ -17,6 +17,7 @@ export async function scenarioObserved(
 		instanceId: instanceId ?? output.ruleId,
 		message: output.message,
 		artifacts: output.artifacts,
+		requiresVerification: false,
 	});
 	return fingerprint;
 }
@@ -28,10 +29,6 @@ export async function scenarioBaselined(harness: LedgerHarness, output: RuleOutp
 		type: FindingStatus.BASELINED,
 		timestamp: new Date().toISOString(),
 		fingerprint,
-		ruleId: output.ruleId,
-		instanceId: output.ruleId,
-		message: output.message,
-		artifacts: output.artifacts,
 		expiresAt: expiresAt,
 	});
 	return fingerprint;
@@ -43,10 +40,6 @@ export async function scenarioResolved(harness: LedgerHarness, output: RuleOutpu
 		type: FindingStatus.RESOLVED,
 		timestamp: new Date().toISOString(),
 		fingerprint,
-		ruleId: output.ruleId,
-		instanceId: output.ruleId,
-		message: output.message,
-		artifacts: output.artifacts,
 		...(reason !== undefined ? { reason } : {}),
 	});
 	return fingerprint;
@@ -68,17 +61,17 @@ export async function scenarioCandidate(harness: LedgerHarness, output: RuleOutp
 	return fingerprint;
 }
 
-export async function scenarioRevoked(harness: LedgerHarness, output: RuleOutput, reason?: string): Promise<string> {
+export async function scenarioRevoked(
+	harness: LedgerHarness,
+	output: RuleOutput,
+	reason = 'revoked in test',
+): Promise<string> {
 	const fingerprint = await scenarioObserved(harness, output);
 	await harness.ledger.append({
 		type: FindingStatus.REVOKED,
 		timestamp: new Date().toISOString(),
 		fingerprint,
-		ruleId: output.ruleId,
-		instanceId: output.ruleId,
-		message: output.message,
-		artifacts: output.artifacts,
-		...(reason !== undefined ? { reason } : {}),
+		reason,
 	});
 	return fingerprint;
 }

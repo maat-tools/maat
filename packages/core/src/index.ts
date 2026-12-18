@@ -2,7 +2,8 @@ import {
 	type AnyCollector,
 	type CollectorRegistry,
 	type EnricherRegistry,
-	type FindingEvent,
+	type FindingDetectionPayload,
+	type FindingState,
 	FindingStatus,
 	type Insight,
 	type LedgerEvent,
@@ -55,13 +56,24 @@ export function rule<K extends keyof RuleRegistry>(
 
 export type LedgerSnapshot = {
 	readonly lastEntryId: string | null;
-	readonly findings: Record<string, FindingEvent>;
+	readonly findings: Record<string, FindingState>;
 };
 
 const EMPTY_SNAPSHOT: LedgerSnapshot = {
 	lastEntryId: null,
 	findings: {},
 };
+
+type DetectionEvent = Extract<LedgerEvent, FindingDetectionPayload>;
+type DetectionEventInput = Extract<LedgerEventInput, FindingDetectionPayload>;
+
+function hasDetectionPayload(event: LedgerEvent): event is DetectionEvent {
+	return 'ruleId' in event;
+}
+
+function hasDetectionPayloadInput(input: LedgerEventInput): input is DetectionEventInput {
+	return 'ruleId' in input;
+}
 
 export class Ledger {
 	private readonly runId = generateId();
@@ -76,7 +88,7 @@ export class Ledger {
 		}
 		await this.storage.initialize?.();
 		const events = await this.storage.readAll();
-		this.cache = events.reduce((snapshot, event) => this.applyEventLastWriteWins(snapshot, event), EMPTY_SNAPSHOT);
+		this.cache = events.reduce((snapshot, event) => this.foldEvent(snapshot, event), EMPTY_SNAPSHOT);
 		this.initialized = true;
 	}
 
@@ -88,7 +100,7 @@ export class Ledger {
 
 		const event = this.stampEvent(input);
 		await this.storage.append(event);
-		this.cache = this.applyEventLastWriteWins(this.cache, event);
+		this.cache = this.foldEvent(this.cache, event);
 	}
 
 	public async appendMany(inputs: readonly LedgerEventInput[]): Promise<void> {
@@ -107,19 +119,19 @@ export class Ledger {
 
 			const event = this.stampEvent(input);
 			stampedEvents.push(event);
-			nextSnapshot = this.applyEventLastWriteWins(nextSnapshot, event);
+			nextSnapshot = this.foldEvent(nextSnapshot, event);
 		}
 
 		await this.storage.appendMany(stampedEvents);
 		this.cache = nextSnapshot;
 	}
 
-	public async getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null> {
+	public async getFindingByFingerprint(fingerprint: string): Promise<FindingState | null> {
 		this.assertInitialized();
 		return this.cache.findings[fingerprint] ?? null;
 	}
 
-	public async getNotBaselinedFindingsState(): Promise<FindingEvent[]> {
+	public async getNotBaselinedFindingsState(): Promise<FindingState[]> {
 		this.assertInitialized();
 
 		const now = Date.now();
@@ -127,11 +139,13 @@ export class Ledger {
 		return Object.values(this.cache.findings).filter(
 			(finding) =>
 				finding.type === FindingStatus.OBSERVED ||
-				(finding.type === FindingStatus.BASELINED && new Date(finding.expiresAt).getTime() <= now),
+				(finding.type === FindingStatus.BASELINED &&
+					finding.expiresAt !== undefined &&
+					new Date(finding.expiresAt).getTime() <= now),
 		);
 	}
 
-	public async getAllFindingsState(): Promise<FindingEvent[]> {
+	public async getAllFindingsState(): Promise<FindingState[]> {
 		this.assertInitialized();
 		return Object.values(this.cache.findings);
 	}
@@ -146,9 +160,13 @@ export class Ledger {
 		return { entryId: generateId(), runId: this.runId, ...input };
 	}
 
-	private assertValidTransition(current: LedgerEvent | undefined, input: LedgerEventInput): void {
-		const doesNotExist = current === undefined;
-		if (doesNotExist) {
+	private assertValidTransition(current: FindingState | undefined, input: LedgerEventInput): void {
+		if (current === undefined) {
+			if (!hasDetectionPayloadInput(input)) {
+				throw new Error(
+					`invalid transition: cannot apply "${input.type}" to "${input.fingerprint}" without a prior detection event`,
+				);
+			}
 			return;
 		}
 
@@ -157,6 +175,7 @@ export class Ledger {
 		if (
 			reObservation &&
 			current.type === FindingStatus.BASELINED &&
+			current.expiresAt !== undefined &&
 			new Date(current.expiresAt).getTime() > Date.now()
 		) {
 			throw new Error(
@@ -166,10 +185,52 @@ export class Ledger {
 		}
 	}
 
-	private applyEventLastWriteWins(snapshot: LedgerSnapshot, event: LedgerEvent): LedgerSnapshot {
+	private foldEvent(snapshot: LedgerSnapshot, event: LedgerEvent): LedgerSnapshot {
+		const nextState = this.materializeState(snapshot.findings[event.fingerprint], event);
 		return {
 			lastEntryId: event.entryId,
-			findings: { ...snapshot.findings, [event.fingerprint]: event },
+			findings: { ...snapshot.findings, [event.fingerprint]: nextState },
+		};
+	}
+
+	private materializeState(prior: FindingState | undefined, event: LedgerEvent): FindingState {
+		if (hasDetectionPayload(event)) {
+			return {
+				entryId: event.entryId,
+				runId: event.runId,
+				timestamp: event.timestamp,
+				fingerprint: event.fingerprint,
+				type: event.type,
+				ruleId: event.ruleId,
+				instanceId: event.instanceId,
+				message: event.message,
+				artifacts: event.artifacts,
+				requiresVerification: event.requiresVerification,
+				...(event.codeHash !== undefined ? { codeHash: event.codeHash } : {}),
+				...(event.reason !== undefined ? { reason: event.reason } : {}),
+			};
+		}
+
+		if (!prior) {
+			throw new Error(
+				`invalid transition: cannot apply "${event.type}" to "${event.fingerprint}" without a prior detection event`,
+			);
+		}
+
+		return {
+			entryId: event.entryId,
+			runId: event.runId,
+			timestamp: event.timestamp,
+			fingerprint: event.fingerprint,
+			type: event.type,
+			ruleId: prior.ruleId,
+			instanceId: prior.instanceId,
+			message: prior.message,
+			artifacts: prior.artifacts,
+			requiresVerification: prior.requiresVerification,
+			...(prior.codeHash !== undefined ? { codeHash: prior.codeHash } : {}),
+			...(event.reason !== undefined ? { reason: event.reason } : {}),
+			...(event.type === FindingStatus.BASELINED ? { expiresAt: event.expiresAt } : {}),
 		};
 	}
 }

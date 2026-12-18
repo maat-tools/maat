@@ -18,7 +18,6 @@ import { Kernel } from '@maat-tools/kernel';
 import { getFileURL, requireFile, resolveModule, StdoutPresenter } from '@maat-tools/utils';
 import { Command } from 'commander';
 import type { MaatCommand } from './commands';
-import { Axiom } from './commands/axiom';
 import { Baseline } from './commands/baseline';
 import { Check } from './commands/check';
 import { Resolve } from './commands/resolve';
@@ -121,7 +120,6 @@ class MaatCLI {
 
 		const commands: MaatCommand[] = [
 			new Check(...args),
-			new Axiom(...args),
 			new Baseline(...args),
 			new Resolve(...args),
 			new Verify(...args),

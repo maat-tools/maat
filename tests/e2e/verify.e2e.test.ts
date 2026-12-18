@@ -6,9 +6,9 @@ import {
 	LedgerHarness,
 	runCli,
 	scenarioBaselined,
+	scenarioCandidate,
 	scenarioObserved,
 	scenarioResolved,
-	scenarioUnverified,
 	stripAnsi,
 } from '@maat-tools/testing';
 
@@ -37,7 +37,7 @@ async function lastEventForFingerprint(ledgerPath: string, fingerprint: string):
 }
 
 async function scenarioRevoked(ledger: LedgerHarness, finding: RuleOutput): Promise<string> {
-	const fingerprint = await scenarioUnverified(ledger, finding);
+	const fingerprint = await scenarioCandidate(ledger, finding);
 	await ledger.backend.append({
 		type: FindingStatus.REVOKED,
 		timestamp: new Date().toISOString(),
@@ -90,10 +90,10 @@ describe('maat verify', () => {
 	);
 
 	test(
-		'verifies an unverified finding → transitions to observed',
+		'verifies a candidate finding → transitions to observed',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
-			const fingerprint = await scenarioUnverified(ledger, FINDING);
+			const fingerprint = await scenarioCandidate(ledger, FINDING);
 
 			const result = runCli(['verify', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(0);
@@ -122,10 +122,10 @@ describe('maat verify', () => {
 	);
 
 	test(
-		'--revoke on an unverified finding → transitions to revoked',
+		'--revoke on a candidate finding → transitions to revoked',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
-			const fingerprint = await scenarioUnverified(ledger, FINDING);
+			const fingerprint = await scenarioCandidate(ledger, FINDING);
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke'], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(0);
@@ -158,7 +158,7 @@ describe('maat verify', () => {
 
 			const result = runCli(['verify', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('not in an unverified state');
+			expect(stripAnsi(result.stderr)).toContain('not in a candidate state');
 		},
 		TIMEOUT,
 	);
@@ -171,7 +171,7 @@ describe('maat verify', () => {
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke'], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('not in an unverified state');
+			expect(stripAnsi(result.stderr)).toContain('not in a candidate state');
 		},
 		TIMEOUT,
 	);
@@ -184,7 +184,7 @@ describe('maat verify', () => {
 
 			const result = runCli(['verify', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('not in an unverified state');
+			expect(stripAnsi(result.stderr)).toContain('not in a candidate state');
 		},
 		TIMEOUT,
 	);
@@ -197,7 +197,7 @@ describe('maat verify', () => {
 
 			const result = runCli(['verify', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('not in an unverified state');
+			expect(stripAnsi(result.stderr)).toContain('not in a candidate state');
 		},
 		TIMEOUT,
 	);
@@ -206,7 +206,7 @@ describe('maat verify', () => {
 		'--reason on verify is persisted in the observed event',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
-			const fingerprint = await scenarioUnverified(ledger, FINDING);
+			const fingerprint = await scenarioCandidate(ledger, FINDING);
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--reason', 'approved by team'], {
 				config: SAMPLE_CONFIG,
@@ -225,7 +225,7 @@ describe('maat verify', () => {
 		'--reason on revoke is persisted in the revoked event',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
-			const fingerprint = await scenarioUnverified(ledger, FINDING);
+			const fingerprint = await scenarioCandidate(ledger, FINDING);
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke', '--reason', 'false positive'], {
 				config: SAMPLE_CONFIG,
@@ -241,7 +241,7 @@ describe('maat verify', () => {
 	);
 
 	test(
-		'--reopen on a revoked finding → transitions back to unverified',
+		'--reopen on a revoked finding → transitions back to candidate',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 			const fingerprint = await scenarioRevoked(ledger, FINDING);
@@ -250,7 +250,7 @@ describe('maat verify', () => {
 			expect(result.exitCode).toBe(0);
 
 			const event = await lastEventForFingerprint(ledger.path, fingerprint);
-			expect(event.type).toBe('finding.unverified');
+			expect(event.type).toBe('finding.candidate');
 		},
 		TIMEOUT,
 	);
@@ -285,17 +285,17 @@ describe('maat verify', () => {
 	);
 
 	test(
-		'--reopen on an unverified finding → exit 1 and does not change state',
+		'--reopen on a candidate finding → exit 1 and does not change state',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
-			const fingerprint = await scenarioUnverified(ledger, FINDING);
+			const fingerprint = await scenarioCandidate(ledger, FINDING);
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--reopen'], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
 			expect(stripAnsi(result.stderr)).toContain('not revoked');
 
 			const event = await lastEventForFingerprint(ledger.path, fingerprint);
-			expect(event.type).toBe('finding.unverified');
+			expect(event.type).toBe('finding.candidate');
 		},
 		TIMEOUT,
 	);
@@ -337,14 +337,14 @@ describe('maat verify', () => {
 			expect(result.stdout.toLowerCase()).toContain('reopened');
 
 			const event = await lastEventForFingerprint(ledger.path, fingerprint);
-			expect(event.type).toBe('finding.unverified');
+			expect(event.type).toBe('finding.candidate');
 			expect(event.requiresVerification).toBe(true);
 		},
 		TIMEOUT,
 	);
 
 	test(
-		'--reason on reopen is persisted in the unverified event',
+		'--reason on reopen is persisted in the candidate event',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 			const fingerprint = await scenarioRevoked(ledger, FINDING);
@@ -359,7 +359,7 @@ describe('maat verify', () => {
 			expect(result.exitCode).toBe(0);
 
 			const event = await lastEventForFingerprint(ledger.path, fingerprint);
-			expect(event.type).toBe('finding.unverified');
+			expect(event.type).toBe('finding.candidate');
 			expect(event.reason).toBe('reopened for re-review');
 		},
 		TIMEOUT,
@@ -391,7 +391,7 @@ describe('maat verify', () => {
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke'], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('not in an unverified state');
+			expect(stripAnsi(result.stderr)).toContain('not in a candidate state');
 		},
 		TIMEOUT,
 	);
@@ -404,7 +404,7 @@ describe('maat verify', () => {
 
 			const result = runCli(['verify', '--fingerprint', fingerprint, '--revoke'], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('not in an unverified state');
+			expect(stripAnsi(result.stderr)).toContain('not in a candidate state');
 		},
 		TIMEOUT,
 	);

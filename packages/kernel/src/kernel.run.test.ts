@@ -245,6 +245,43 @@ describe('Kernel.run', () => {
 		expect(findings[0]?.requiresVerification).toBe(false);
 	});
 
+	test('propagates severity and codeHash from RuleOutput to Finding', async () => {
+		const rule: Rule<'testFacts'> = {
+			instanceId: 'severity-codehash@v1',
+			id: 'severity-codehash@v1',
+			needFacts: ['testFacts'] as const,
+			evaluate: () => ({
+				findings: [
+					{
+						ruleId: 'severity-codehash@v1',
+						ruleIdentifier: { id: 'one' },
+						message: 'finding with severity and codeHash',
+						artifacts: [],
+						severity: 'warning',
+						codeHash: 'abc123',
+					},
+				],
+			}),
+			describeArtifact: (artifact) => ({ value: String(artifact.data) }),
+		};
+
+		const { findings } = await new Kernel()
+			.registerCollector(makeCollector(['x']))
+			.registerRule(rule)
+			.run();
+		expect(findings).toHaveLength(1);
+		expect(findings[0]?.severity).toBe('warning');
+		expect(findings[0]?.codeHash).toBe('abc123');
+	});
+
+	test('leaves severity and codeHash undefined when RuleOutput omits them', async () => {
+		const kernel = new Kernel().registerCollector(makeCollector(['x'])).registerRule(makeRule());
+		const { findings } = await kernel.run();
+		expect(findings).toHaveLength(1);
+		expect(findings[0]?.severity).toBeUndefined();
+		expect(findings[0]?.codeHash).toBeUndefined();
+	});
+
 	test('collector rejection causes run to reject', async () => {
 		const collector: Collector<'testFacts'> = {
 			id: 'failing-collector',

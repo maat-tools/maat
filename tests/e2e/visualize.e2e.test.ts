@@ -5,10 +5,10 @@ import {
 	LedgerHarness,
 	runCli,
 	scenarioBaselined,
+	scenarioCandidate,
 	scenarioObserved,
 	scenarioResolved,
 	scenarioRevoked,
-	scenarioUnverified,
 	stripAnsi,
 } from '@maat-tools/testing';
 
@@ -42,13 +42,6 @@ function envFor(ledger: LedgerHarness): Record<string, string> {
 	return { MAAT_TEST_LEDGER: ledger.path };
 }
 
-function declareAxiom(ledger: LedgerHarness) {
-	return runCli(['axiom', 'declare', '--id', 'ax-001', '--scope', 'kernel', '--claim', 'Kernel is pure'], {
-		config: SAMPLE_CONFIG,
-		env: envFor(ledger),
-	});
-}
-
 describe('maat visualize', () => {
 	const ledger = new LedgerHarness();
 
@@ -70,7 +63,7 @@ describe('maat visualize', () => {
 		() => {
 			const result = runCli(['visualize'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
 			expect(result.exitCode).toBe(0);
-			expect(stripAnsi(result.stdout)).toContain('No findings or axioms in the ledger.');
+			expect(stripAnsi(result.stdout)).toContain('No findings in the ledger.');
 		},
 		TIMEOUT,
 	);
@@ -118,14 +111,14 @@ describe('maat visualize', () => {
 	);
 
 	test(
-		'unverified finding → appears in UNVERIFIED section with verification badge',
+		'candidate finding → appears in CANDIDATE section with verification badge',
 		async () => {
-			await scenarioUnverified(ledger, FINDING_A);
+			await scenarioCandidate(ledger, FINDING_A);
 
 			const result = runCli(['visualize'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
 			expect(result.exitCode).toBe(0);
 			const stdout = stripAnsi(result.stdout);
-			expect(stdout).toContain('UNVERIFIED (1)');
+			expect(stdout).toContain('CANDIDATE (1)');
 			expect(stdout).toContain(FINDING_A.message);
 			expect(stdout).toContain('[Verify]');
 		},
@@ -186,7 +179,7 @@ describe('maat visualize', () => {
 			expect(stdout).toContain('OBSERVED (1)');
 			expect(stdout).not.toContain('RESOLVED');
 			expect(stdout).not.toContain('BASELINED');
-			expect(stdout).not.toContain('UNVERIFIED');
+			expect(stdout).not.toContain('CANDIDATE');
 			expect(stdout).not.toContain('REVOKED');
 		},
 		TIMEOUT,
@@ -204,7 +197,7 @@ describe('maat visualize', () => {
 			expect(stdout).toContain('OBSERVED (1)');
 			expect(stdout).not.toContain('RESOLVED');
 			expect(stdout).not.toContain('BASELINED');
-			expect(stdout).not.toContain('UNVERIFIED');
+			expect(stdout).not.toContain('CANDIDATE');
 			expect(stdout).not.toContain('REVOKED');
 		},
 		TIMEOUT,
@@ -226,7 +219,7 @@ describe('maat visualize', () => {
 			expect(stdout).toContain('OBSERVED (1)');
 			expect(stdout).toContain('RESOLVED (1)');
 			expect(stdout).not.toContain('BASELINED');
-			expect(stdout).not.toContain('UNVERIFIED');
+			expect(stdout).not.toContain('CANDIDATE');
 			expect(stdout).not.toContain('REVOKED');
 		},
 		TIMEOUT,
@@ -257,122 +250,7 @@ describe('maat visualize', () => {
 			expect(result.exitCode).toBe(1);
 			const stderr = stripAnsi(result.stderr);
 			expect(stderr).toContain('Invalid group "unknown"');
-			expect(stderr).toContain('observed, baselined, resolved, unverified, revoked');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'--filter that excludes all findings still shows axioms',
-		async () => {
-			await scenarioObserved(ledger, FINDING_A);
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize', '--filter', 'resolved'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const stdout = stripAnsi(result.stdout);
-			expect(stdout).not.toContain('OBSERVED');
-			expect(stdout).toContain('AXIOMS (1)');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'declared axiom → shown in AXIOMS section by default',
-		() => {
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const stdout = stripAnsi(result.stdout);
-			expect(stdout).toContain('AXIOMS (1)');
-			expect(stdout).toContain('Kernel is pure');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'revoked axioms are shown and labelled with their status and reason',
-		() => {
-			declareAxiom(ledger);
-			const revokeResult = runCli(['axiom', 'revoke', '--id', 'ax-001', '--reason', 'no longer valid'], {
-				config: SAMPLE_CONFIG,
-				env: envFor(ledger),
-			});
-			expect(revokeResult.exitCode).toBe(0);
-
-			const result = runCli(['visualize'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const stdout = stripAnsi(result.stdout);
-			expect(stdout).toContain('AXIOMS (1)');
-			expect(stdout).toContain('ax-001');
-			expect(stdout).toContain('status: revoked');
-			expect(stdout).toContain('reason: no longer valid');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'superseded and active axioms are both shown with their respective statuses',
-		() => {
-			declareAxiom(ledger);
-			runCli(['axiom', 'declare', '--id', 'ax-002', '--scope', 'kernel', '--claim', 'Kernel is pure v2'], {
-				config: SAMPLE_CONFIG,
-				env: envFor(ledger),
-			});
-			const supersedeResult = runCli(['axiom', 'supersede', '--id', 'ax-001', '--reason', 'replaced by ax-002'], {
-				config: SAMPLE_CONFIG,
-				env: envFor(ledger),
-			});
-			expect(supersedeResult.exitCode).toBe(0);
-
-			const result = runCli(['visualize'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const stdout = stripAnsi(result.stdout);
-			expect(stdout).toContain('AXIOMS (2)');
-			expect(stdout).toContain('ax-001');
-			expect(stdout).toContain('status: superseded');
-			expect(stdout).toContain('reason: replaced by ax-002');
-			expect(stdout).toContain('ax-002');
-			expect(stdout).toContain('status: active');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'--no-axioms → axioms section suppressed',
-		() => {
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize', '--no-axioms'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			expect(stripAnsi(result.stdout)).not.toContain('AXIOMS');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'--no-axioms with only axioms → empty ledger message',
-		() => {
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize', '--no-axioms'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			expect(stripAnsi(result.stdout)).toContain('No findings or axioms in the ledger.');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'active axioms prevent the empty-ledger message even with no findings',
-		() => {
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const stdout = stripAnsi(result.stdout);
-			expect(stdout).toContain('AXIOMS (1)');
-			expect(stdout).not.toContain('No findings or axioms');
+			expect(stderr).toContain('observed, baselined, resolved, candidate, revoked');
 		},
 		TIMEOUT,
 	);
@@ -387,56 +265,25 @@ describe('maat visualize', () => {
 			expect(result.exitCode).toBe(0);
 			const output = JSON.parse(result.stdout) as {
 				findings: { observed: unknown[]; resolved: unknown[] };
-				axioms: unknown[];
 			};
 			expect(output.findings.observed).toHaveLength(1);
 			expect(output.findings.resolved).toHaveLength(1);
-			expect(output.axioms).toEqual([]);
 		},
 		TIMEOUT,
 	);
 
 	test(
-		'--json preserves requiresVerification for unverified findings',
+		'--json preserves requiresVerification for candidate findings',
 		async () => {
-			await scenarioUnverified(ledger, FINDING_A);
+			await scenarioCandidate(ledger, FINDING_A);
 
 			const result = runCli(['visualize', '--json'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
 			expect(result.exitCode).toBe(0);
 			const output = JSON.parse(result.stdout) as {
-				findings: { unverified: Array<{ requiresVerification: boolean }> };
+				findings: { candidate: Array<{ requiresVerification: boolean }> };
 			};
-			expect(output.findings.unverified).toHaveLength(1);
-			expect(output.findings.unverified[0]?.requiresVerification).toBe(true);
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'--json includes active axioms by default',
-		async () => {
-			await scenarioObserved(ledger, FINDING_A);
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize', '--json'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const output = JSON.parse(result.stdout) as { findings: Record<string, unknown>; axioms: unknown[] };
-			expect(output.axioms).toHaveLength(1);
-			expect((output.axioms[0] as Record<string, unknown>).axiomId).toBe('ax-001');
-		},
-		TIMEOUT,
-	);
-
-	test(
-		'--json --no-axioms → axioms key absent from JSON',
-		async () => {
-			await scenarioObserved(ledger, FINDING_A);
-			declareAxiom(ledger);
-
-			const result = runCli(['visualize', '--json', '--no-axioms'], { config: SAMPLE_CONFIG, env: envFor(ledger) });
-			expect(result.exitCode).toBe(0);
-			const output = JSON.parse(result.stdout) as Record<string, unknown>;
-			expect('axioms' in output).toBe(false);
+			expect(output.findings.candidate).toHaveLength(1);
+			expect(output.findings.candidate[0]?.requiresVerification).toBe(true);
 		},
 		TIMEOUT,
 	);

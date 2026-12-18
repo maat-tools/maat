@@ -1,5 +1,5 @@
 import type { FactRegistry } from '../registry';
-import type { Artifact } from './types';
+import type { Artifact, FindingSeverity } from './types';
 
 export const RULE_FACTORY_BRAND = Symbol.for('maat.RuleFactory');
 export const RULE_SET_BRAND = Symbol.for('maat.RuleSet');
@@ -10,6 +10,8 @@ export type RuleOutput = {
 	ruleIdentifier: Record<string, unknown>;
 	message: string;
 	artifacts: Artifact[];
+	severity?: FindingSeverity;
+	codeHash?: string;
 };
 
 export interface Rule<TNeeds extends keyof FactRegistry = keyof FactRegistry> {

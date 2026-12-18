@@ -67,10 +67,6 @@ describe('not-initialized guards', () => {
 		await expect(uninit().append(OBSERVED)).rejects.toThrow('not initialized');
 	});
 
-	test('getAxiomByFingerprint throws', async () => {
-		await expect(uninit().getAxiomByFingerprint('fp1')).rejects.toThrow('not initialized');
-	});
-
 	test('getFindingByFingerprint throws', async () => {
 		await expect(uninit().getFindingByFingerprint('fp1')).rejects.toThrow('not initialized');
 	});
@@ -79,19 +75,14 @@ describe('not-initialized guards', () => {
 		await expect(uninit().getNotBaselinedFindingsState()).rejects.toThrow('not initialized');
 	});
 
-	test('getAllAxioms throws', async () => {
-		await expect(uninit().getAllAxiomsState()).rejects.toThrow('not initialized');
-	});
-
 	test('getAllFindings throws', async () => {
 		await expect(uninit().getAllFindingsState()).rejects.toThrow('not initialized');
 	});
 });
 
 describe('lifecycle', () => {
-	test('fresh ledger has no findings and no axioms', async () => {
+	test('fresh ledger has no findings', async () => {
 		expect(await harness.backend.getAllFindingsState()).toEqual([]);
-		expect(await harness.backend.getAllAxiomsState()).toEqual([]);
 	});
 
 	test('initialize twice throws', async () => {
@@ -186,46 +177,6 @@ describe('finding states', () => {
 		const results = await harness.backend.getNotBaselinedFindingsState();
 		expect(results).toHaveLength(1);
 		expect(results[0]?.fingerprint).toBe('fp1');
-	});
-});
-
-describe('axiom states', () => {
-	const AXIOM_ID = 'axiom-001';
-
-	test('declared axiom appears in getAllAxioms', async () => {
-		await harness.backend.append({
-			type: FindingStatus.AXIOM_DECLARED,
-			timestamp: new Date().toISOString(),
-			axiomId: AXIOM_ID,
-			scope: 'kernel',
-			claim: 'Kernel is always pure',
-		});
-		const axioms = await harness.backend.getAllAxiomsState();
-		expect(axioms).toHaveLength(1);
-		expect(axioms[0]?.axiomId).toBe(AXIOM_ID);
-		expect(axioms[0]?.type).toBe(FindingStatus.AXIOM_DECLARED);
-		expect(axioms[0]?.claim).toBe('Kernel is always pure');
-	});
-
-	test('revoked axiom keeps its declaration data', async () => {
-		await harness.backend.append({
-			type: FindingStatus.AXIOM_DECLARED,
-			timestamp: new Date().toISOString(),
-			axiomId: AXIOM_ID,
-			scope: 'kernel',
-			claim: 'Kernel is always pure',
-		});
-		await harness.backend.append({
-			type: FindingStatus.AXIOM_REVOKED,
-			timestamp: new Date().toISOString(),
-			axiomId: AXIOM_ID,
-			reason: 'No longer applies',
-			scope: 'kernel',
-			claim: 'Kernel is always pure',
-		});
-		const axiom = await harness.backend.getAxiomByFingerprint(AXIOM_ID);
-		expect(axiom?.type).toBe(FindingStatus.AXIOM_REVOKED);
-		expect(axiom?.claim).toBe('Kernel is always pure');
 	});
 });
 

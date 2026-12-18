@@ -5,8 +5,8 @@ import {
 	LedgerHarness,
 	runCli,
 	scenarioBaselined,
+	scenarioCandidate,
 	scenarioObserved,
-	scenarioUnverified,
 	stripAnsi,
 } from '@maat-tools/testing';
 
@@ -116,7 +116,7 @@ describe('maat resolve', () => {
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 
-			const fingerprint = await scenarioUnverified(ledger, SAMPLE_OUTPUT);
+			const fingerprint = await scenarioCandidate(ledger, SAMPLE_OUTPUT);
 			await ledger.backend.append({
 				type: FindingStatus.REVOKED,
 				timestamp: new Date().toISOString(),
@@ -135,15 +135,15 @@ describe('maat resolve', () => {
 	);
 
 	test(
-		'resolving an unverified finding exits 1',
+		'resolving a candidate finding exits 1',
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 
-			const fingerprint = await scenarioUnverified(ledger, SAMPLE_OUTPUT);
+			const fingerprint = await scenarioCandidate(ledger, SAMPLE_OUTPUT);
 
 			const result = runCli(['resolve', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });
 			expect(result.exitCode).toBe(1);
-			expect(stripAnsi(result.stderr)).toContain('unverified');
+			expect(stripAnsi(result.stderr)).toContain('candidate');
 		},
 		TIMEOUT,
 	);

@@ -52,10 +52,10 @@ export async function scenarioResolved(harness: LedgerHarness, output: RuleOutpu
 	return fingerprint;
 }
 
-export async function scenarioUnverified(harness: LedgerHarness, output: RuleOutput, reason?: string): Promise<string> {
+export async function scenarioCandidate(harness: LedgerHarness, output: RuleOutput, reason?: string): Promise<string> {
 	const fingerprint = generateFingerprint(output.ruleId, output.ruleIdentifier);
 	await harness.backend.append({
-		type: FindingStatus.UNVERIFIED,
+		type: FindingStatus.CANDIDATE,
 		timestamp: new Date().toISOString(),
 		fingerprint,
 		ruleId: output.ruleId,

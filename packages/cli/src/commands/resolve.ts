@@ -37,8 +37,8 @@ export class Resolve extends MaatCommandBase implements MaatCommand {
 			process.exit(1);
 		}
 
-		if (record.type === FindingStatus.UNVERIFIED) {
-			this.presenter.warn(`Finding "${fingerprint}" is currently unverified. Please use the verify command first.\n`);
+		if (record.type === FindingStatus.CANDIDATE) {
+			this.presenter.warn(`Finding "${fingerprint}" is currently a candidate. Please use the verify command first.\n`);
 			process.exit(1);
 		}
 

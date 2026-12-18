@@ -15,7 +15,7 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 			.command('verify')
 			.description('Confirm, dismiss, or reopen a finding that requires human review')
 			.requiredOption('--fingerprint <fingerprint>', 'Fingerprint of the finding to verify')
-			.option('--revoke', 'Dismiss an unverified finding as a false positive', false)
+			.option('--revoke', 'Dismiss a candidate finding as a false positive', false)
 			.option('--reopen', 'Reopen a previously revoked finding', false)
 			.option('--reason <reason>', 'Optional reason for confirming, dismissing, or reopening the finding')
 			.action((options: VerifyOptions) => this.action(options));
@@ -47,9 +47,9 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 			process.exit(1);
 		}
 
-		if (record.type !== FindingStatus.UNVERIFIED && !reopen) {
+		if (record.type !== FindingStatus.CANDIDATE && !reopen) {
 			this.presenter.error(
-				`Finding "${fingerprint}" is not in an unverified state. Only unverified findings can be verified or revoked.\n`,
+				`Finding "${fingerprint}" is not in a candidate state. Only candidate findings can be verified or revoked.\n`,
 			);
 			process.exit(1);
 		}
@@ -71,7 +71,7 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 		}
 		if (reopen) {
 			await this.ledger.append({
-				type: FindingStatus.UNVERIFIED,
+				type: FindingStatus.CANDIDATE,
 				timestamp: new Date().toISOString(),
 				fingerprint,
 				ruleId: record.ruleId,
@@ -82,7 +82,7 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 				...(reason ? { reason } : {}),
 			});
 
-			this.presenter.log(`Finding "${fingerprint}" reopened (moved back to UNVERIFIED).\n`);
+			this.presenter.log(`Finding "${fingerprint}" reopened (moved back to CANDIDATE).\n`);
 			return;
 		}
 

@@ -7,8 +7,8 @@ export { ExitCapture } from './harness/process';
 
 export {
 	scenarioBaselined,
+	scenarioCandidate,
 	scenarioObserved,
 	scenarioResolved,
 	scenarioRevoked,
-	scenarioUnverified,
 } from './scenarios/index';

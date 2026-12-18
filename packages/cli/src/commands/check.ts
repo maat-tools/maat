@@ -201,13 +201,13 @@ export class Check extends MaatCommandBase implements MaatCommand {
 				}
 				newFindings.add(record.fingerprint);
 			}
-			if (record.type === FindingStatus.UNVERIFIED && currentFinding) {
+			if (record.type === FindingStatus.CANDIDATE && currentFinding) {
 				requiringVerificationFingerprints.add(record.fingerprint);
 			}
 			if (record.type === FindingStatus.REVOKED && currentFinding) {
 				revokedFingerprints.add(record.fingerprint);
 			}
-			if ((record.type === FindingStatus.OBSERVED || record.type === FindingStatus.UNVERIFIED) && !currentFinding) {
+			if ((record.type === FindingStatus.OBSERVED || record.type === FindingStatus.CANDIDATE) && !currentFinding) {
 				automaticallyResolvedFingerprints.add(record.fingerprint);
 			}
 		}
@@ -291,7 +291,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 
 				if (finding.requiresVerification) {
 					await this.ledger.append({
-						type: FindingStatus.UNVERIFIED,
+						type: FindingStatus.CANDIDATE,
 						timestamp,
 						fingerprint: finding.fingerprint,
 						ruleId: finding.ruleId,
@@ -300,6 +300,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 						artifacts: finding.artifacts,
 						requiresVerification: true,
 						reason: 'This finding requires verification. Please review and verify it.',
+						...(finding.codeHash !== undefined ? { codeHash: finding.codeHash } : {}),
 					});
 					continue;
 				}
@@ -311,6 +312,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 					instanceId: finding.instanceId,
 					message: finding.message,
 					artifacts: finding.artifacts,
+					...(finding.codeHash !== undefined ? { codeHash: finding.codeHash } : {}),
 				});
 			}
 		}

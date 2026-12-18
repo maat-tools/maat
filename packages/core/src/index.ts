@@ -1,6 +1,5 @@
 import {
 	type AnyCollector,
-	type AxiomEvent,
 	type CollectorRegistry,
 	type EnricherRegistry,
 	type FindingEvent,
@@ -57,27 +56,14 @@ export function rule<K extends keyof RuleRegistry>(
 export type LedgerSnapshot = {
 	readonly lastEntryId: string | null;
 	readonly findings: Record<string, FindingEvent>;
-	readonly axioms: Record<string, AxiomEvent>;
 };
-
-const AXIOM_EVENT_TYPES: ReadonlySet<FindingStatus> = new Set([
-	FindingStatus.AXIOM_DECLARED,
-	FindingStatus.AXIOM_SUPERSEDED,
-	FindingStatus.AXIOM_REVOKED,
-]);
-
-export function isAxiomEvent(event: LedgerEvent): event is AxiomEvent {
-	return AXIOM_EVENT_TYPES.has(event.type);
-}
 
 export abstract class LedgerBackendBase implements LedgerBackend {
 	private readonly runId = generateId();
 
 	public abstract initialize(): Promise<void>;
 	public abstract append(event: LedgerEventInput): Promise<void>;
-	public abstract getAllAxiomsState(): Promise<AxiomEvent[]>;
 	public abstract getAllFindingsState(): Promise<FindingEvent[]>;
-	public abstract getAxiomByFingerprint(fingerprint: string): Promise<AxiomEvent | null>;
 	public abstract getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null>;
 	public abstract getNotBaselinedFindingsState(): Promise<FindingEvent[]>;
 
@@ -87,11 +73,11 @@ export abstract class LedgerBackendBase implements LedgerBackend {
 
 	protected assertValidTransition(current: LedgerEvent | undefined, input: LedgerEventInput): void {
 		const doesNotExist = current === undefined;
-		if (doesNotExist || isAxiomEvent(current)) {
+		if (doesNotExist) {
 			return;
 		}
 
-		const reObservation = input.type === FindingStatus.OBSERVED || input.type === FindingStatus.UNVERIFIED;
+		const reObservation = input.type === FindingStatus.OBSERVED || input.type === FindingStatus.CANDIDATE;
 
 		if (
 			reObservation &&
@@ -106,18 +92,9 @@ export abstract class LedgerBackendBase implements LedgerBackend {
 	}
 
 	protected applyEventLastWriteWins(snapshot: LedgerSnapshot, event: LedgerEvent): LedgerSnapshot {
-		if (isAxiomEvent(event)) {
-			return {
-				lastEntryId: event.entryId,
-				findings: snapshot.findings,
-				axioms: { ...snapshot.axioms, [event.axiomId]: event },
-			};
-		}
-
 		return {
 			lastEntryId: event.entryId,
 			findings: { ...snapshot.findings, [event.fingerprint]: event },
-			axioms: snapshot.axioms,
 		};
 	}
 }

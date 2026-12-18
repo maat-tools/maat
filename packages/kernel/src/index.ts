@@ -224,6 +224,8 @@ export class Kernel {
 						fingerprint: generateFingerprint(rule.id, ruleIdentifier),
 						requiresVerification: ruleNeedsVerification.length > 0,
 						artifacts: rest.artifacts,
+						...(rest.severity !== undefined ? { severity: rest.severity } : {}),
+						...(rest.codeHash !== undefined ? { codeHash: rest.codeHash } : {}),
 					};
 					return finding;
 				});

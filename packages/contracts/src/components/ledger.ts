@@ -4,13 +4,10 @@ export const LEDGER_BACKEND_FACTORY_BRAND = Symbol.for('maat.LedgerBackendFactor
 
 export const FindingStatus = {
 	OBSERVED: 'finding.observed',
+	CANDIDATE: 'finding.candidate',
 	BASELINED: 'finding.baselined',
 	RESOLVED: 'finding.resolved',
-	UNVERIFIED: 'finding.unverified',
 	REVOKED: 'finding.revoked',
-	AXIOM_DECLARED: 'axiom.declared',
-	AXIOM_SUPERSEDED: 'axiom.superseded',
-	AXIOM_REVOKED: 'axiom.revoked',
 } as const;
 
 export type FindingStatus = (typeof FindingStatus)[keyof typeof FindingStatus];
@@ -34,6 +31,7 @@ type FindingEventBase = LedgerEntryBase & {
 export type FindingObservedEvent = FindingEventBase & {
 	readonly type: typeof FindingStatus.OBSERVED;
 	readonly reason?: string;
+	readonly codeHash?: string;
 };
 
 export type FindingBaselinedEvent = FindingEventBase & {
@@ -46,10 +44,11 @@ export type FindingResolvedEvent = FindingEventBase & {
 	readonly reason?: string;
 };
 
-export type FindingUnverifiedEvent = FindingEventBase & {
-	readonly type: typeof FindingStatus.UNVERIFIED;
+export type FindingCandidateEvent = FindingEventBase & {
+	readonly type: typeof FindingStatus.CANDIDATE;
 	readonly requiresVerification: true;
 	readonly reason?: string;
+	readonly codeHash?: string;
 };
 
 export type FindingRevokedEvent = FindingEventBase & {
@@ -57,52 +56,22 @@ export type FindingRevokedEvent = FindingEventBase & {
 	readonly reason?: string;
 };
 
-type AxiomEventBase = LedgerEntryBase & {
-	readonly axiomId: string;
-};
-
-export type AxiomDeclaredEvent = AxiomEventBase & {
-	readonly type: typeof FindingStatus.AXIOM_DECLARED;
-	readonly scope: string;
-	readonly claim: string;
-	readonly note?: string;
-	readonly fingerprints?: readonly string[];
-};
-
-export type AxiomSupersededEvent = AxiomEventBase & {
-	readonly type: typeof FindingStatus.AXIOM_SUPERSEDED;
-	readonly reason: string;
-	readonly scope?: string;
-	readonly claim?: string;
-};
-
-export type AxiomRevokedEvent = AxiomEventBase & {
-	readonly type: typeof FindingStatus.AXIOM_REVOKED;
-	readonly reason: string;
-	readonly scope?: string;
-	readonly claim?: string;
-};
-
-export type AxiomEvent = AxiomDeclaredEvent | AxiomSupersededEvent | AxiomRevokedEvent;
-
 export type FindingEvent =
 	| FindingObservedEvent
 	| FindingBaselinedEvent
 	| FindingResolvedEvent
-	| FindingUnverifiedEvent
+	| FindingCandidateEvent
 	| FindingRevokedEvent;
 
-export type LedgerEvent = FindingEvent | AxiomEvent;
+export type LedgerEvent = FindingEvent;
 
 export type LedgerEventInput = WithoutEntryId<LedgerEvent>;
 
 export interface LedgerBackend {
 	initialize(): Promise<void>;
 	append(event: LedgerEventInput): Promise<void>;
-	getAxiomByFingerprint(fingerprint: string): Promise<AxiomEvent | null>;
 	getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null>;
 	getNotBaselinedFindingsState(): Promise<FindingEvent[]>;
-	getAllAxiomsState(): Promise<AxiomEvent[]>;
 	getAllFindingsState(): Promise<FindingEvent[]>;
 }
 

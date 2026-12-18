@@ -4,14 +4,13 @@ import { MaatCommandBase } from './base';
 
 type VisualizeOptions = {
 	filter?: string;
-	axioms?: boolean;
 	insights?: boolean;
 	json?: boolean;
 };
 
-type Group = 'resolved' | 'observed' | 'baselined' | 'unverified' | 'revoked';
+type Group = 'resolved' | 'observed' | 'baselined' | 'candidate' | 'revoked';
 
-const DEFAULT_GROUP_ORDER: Group[] = ['observed', 'baselined', 'resolved', 'unverified', 'revoked'];
+const DEFAULT_GROUP_ORDER: Group[] = ['observed', 'baselined', 'resolved', 'candidate', 'revoked'];
 
 function classify(record: FindingEvent): Group {
 	if (record.type === FindingStatus.RESOLVED) {
@@ -20,8 +19,8 @@ function classify(record: FindingEvent): Group {
 	if (record.type === FindingStatus.BASELINED) {
 		return 'baselined';
 	}
-	if (record.type === FindingStatus.UNVERIFIED) {
-		return 'unverified';
+	if (record.type === FindingStatus.CANDIDATE) {
+		return 'candidate';
 	}
 	if (record.type === FindingStatus.REVOKED) {
 		return 'revoked';
@@ -37,7 +36,7 @@ function toFinding(record: FindingEvent): Finding {
 		message: record.message,
 		fingerprint: record.fingerprint,
 		artifacts: [...record.artifacts],
-		...(record.type === FindingStatus.UNVERIFIED ? { requiresVerification: true } : {}),
+		...(record.type === FindingStatus.CANDIDATE ? { requiresVerification: true } : {}),
 	};
 }
 
@@ -45,22 +44,20 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 	public register(): void {
 		this.cli
 			.command('visualize')
-			.description('Display the current state of findings, axioms, and insights from the ledger')
-			.option('--filter <states>', 'Comma-separated groups to show: observed, baselined, resolved, unverified, revoked')
-			.option('--no-axioms', 'Hide declared axioms')
+			.description('Display the current state of findings and insights from the ledger')
+			.option('--filter <states>', 'Comma-separated groups to show: observed, baselined, resolved, candidate, revoked')
 			.option('--insights', 'Run insights against the current ledger state')
 			.option('--json', 'Output as JSON')
 			.action((options: VisualizeOptions) => this.action(options));
 	}
 
-	private async action({ filter, axioms, insights, json }: VisualizeOptions = {}) {
+	private async action({ filter, insights, json }: VisualizeOptions = {}) {
 		if (!this.isLedgerProvided()) {
 			this.presenter.error('No ledger configured. Cannot visualize without a ledger.\n');
 			process.exit(1);
 		}
 
 		const allFindingsState = await this.ledger.getAllFindingsState();
-		const allAxiomsState = await this.ledger.getAllAxiomsState();
 
 		if (filter) {
 			filter.split(',').forEach((group) => {
@@ -93,7 +90,6 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 		if (json) {
 			const out = {
 				findings: Object.fromEntries(groupedFindings),
-				...(axioms ? { axioms: allAxiomsState } : {}),
 				...(insights && this.insights.length > 0
 					? { insights: await this.runInsightsIfEnabled(allFindingsState.map(toFinding)) }
 					: {}),
@@ -105,12 +101,8 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 		}
 
 		const onlyGroupsWithFindings = Array.from(groupedFindings.entries()).filter(([_, records]) => records.length > 0);
-		if (
-			onlyGroupsWithFindings.length === 0 &&
-			(!axioms || allAxiomsState.length === 0) &&
-			(!insights || this.insights.length === 0)
-		) {
-			this.presenter.log('No findings or axioms in the ledger.');
+		if (onlyGroupsWithFindings.length === 0 && (!insights || this.insights.length === 0)) {
+			this.presenter.log('No findings in the ledger.');
 			return;
 		}
 
@@ -118,16 +110,6 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 			const heading = `${group.toUpperCase()} (${records.length})`;
 			this.presenter.section(heading);
 			this.presenter.findingGroup(records.map(toFinding), (id) => this.kernel.getRuleById(id));
-		}
-
-		if (axioms && allAxiomsState.length > 0) {
-			const heading = `AXIOMS (${allAxiomsState.length})`;
-			this.presenter.section(heading);
-			this.presenter.log('Each axiom is labelled with its current status: active, superseded, or revoked.\n');
-
-			for (const axiom of allAxiomsState) {
-				this.presenter.axiomEntry(axiom);
-			}
 		}
 
 		if (insights) {

@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { FindingStatus } from '@maat-tools/contracts';
 import { generateFingerprint } from '@maat-tools/kernel';
-import { LedgerHarness, runCli, scenarioResolved, scenarioUnverified, stripAnsi } from '@maat-tools/testing';
+import { LedgerHarness, runCli, scenarioCandidate, scenarioResolved, stripAnsi } from '@maat-tools/testing';
 
 const SAMPLE_CONFIG = resolve(import.meta.dir, '../fixtures/sample-project/maat.config.ts');
 const NON_STRICT_CONFIG = resolve(import.meta.dir, '../fixtures/sample-project/maat.config.nonstrict.ts');
@@ -11,6 +11,10 @@ const VERIFICATION_CONFIG = resolve(import.meta.dir, '../fixtures/verification-p
 const NO_RULES_CONFIG = resolve(import.meta.dir, '../fixtures/sample-project/maat.config.norules.ts');
 const NO_COLLECTORS_CONFIG = resolve(import.meta.dir, '../fixtures/sample-project/maat.config.nocollectors.ts');
 const CLEAN_CONFIG = resolve(import.meta.dir, '../fixtures/clean-project/maat.config.ts');
+const SEVERITY_CODEHASH_CONFIG = resolve(
+	import.meta.dir,
+	'../fixtures/sample-project/maat.config.severity-codehash.ts',
+);
 
 const TIMEOUT = 30_000;
 
@@ -150,7 +154,7 @@ describe('maat check — core behavior', () => {
 	});
 
 	test(
-		'unverified findings without a ledger are shown but flagged as not verifiable',
+		'candidate findings without a ledger are shown but flagged as not verifiable',
 		() => {
 			const result = runCli(['check'], { config: VERIFICATION_CONFIG });
 			expect(stripAnsi(result.stdout)).toContain('[Verify]');
@@ -159,7 +163,7 @@ describe('maat check — core behavior', () => {
 		TIMEOUT,
 	);
 
-	test('no note when there are no unverified findings and no ledger', () => {
+	test('no note when there are no candidate findings and no ledger', () => {
 		const result = runCli(['check'], { config: SAMPLE_CONFIG });
 		expect(stripAnsi(result.stderr)).not.toContain('no ledger is configured');
 	});
@@ -186,6 +190,21 @@ describe('maat check — ledger state transitions', () => {
 
 			const events = await readLedgerEvents(ledger.path);
 			expect(events.some((e) => e.type === FindingStatus.OBSERVED)).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	test(
+		'persists codeHash on detection event without persisting severity',
+		async () => {
+			const env = { MAAT_TEST_LEDGER: ledger.path };
+			const result = runCli(['check', '--ledger'], { config: SEVERITY_CODEHASH_CONFIG, env });
+			expect(result.exitCode).toBe(0);
+
+			const fingerprint = generateFingerprint('severity-codehash-rule', { id: 'item' });
+			const event = await lastEventForFingerprint(ledger.path, fingerprint);
+			expect(event.codeHash).toBe('abc123');
+			expect('severity' in event).toBe(false);
 		},
 		TIMEOUT,
 	);
@@ -528,20 +547,20 @@ describe('maat check — requiresVerification transitions', () => {
 	}
 
 	test(
-		'new finding that requires verification is stored as UNVERIFIED',
+		'new finding that requires verification is stored as CANDIDATE',
 		async () => {
 			const result = runCli(['check', '--ledger'], { config: VERIFICATION_CONFIG, env: env() });
 			expect(result.exitCode).toBe(0);
 			expect(stripAnsi(result.stdout)).toContain('[Verify]');
 
 			const event = await lastEventForFingerprint(ledger.path, VERIFY_FINGERPRINT);
-			expect(event.type).toBe(FindingStatus.UNVERIFIED);
+			expect(event.type).toBe(FindingStatus.CANDIDATE);
 		},
 		TIMEOUT,
 	);
 
 	test(
-		'repeated check --ledger for unverified finding is idempotent',
+		'repeated check --ledger for candidate finding is idempotent',
 		async () => {
 			runCli(['check', '--ledger'], { config: VERIFICATION_CONFIG, env: env() });
 			const eventsAfterFirst = await readLedgerEvents(ledger.path);
@@ -556,9 +575,9 @@ describe('maat check — requiresVerification transitions', () => {
 	);
 
 	test(
-		'UNVERIFIED finding that still requires verification stays UNVERIFIED',
+		'CANDIDATE finding that still requires verification stays CANDIDATE',
 		async () => {
-			await scenarioUnverified(ledger, VERIFY_FINDING);
+			await scenarioCandidate(ledger, VERIFY_FINDING);
 			const eventsBefore = await readLedgerEvents(ledger.path);
 
 			const result = runCli(['check', '--ledger'], { config: VERIFICATION_CONFIG, env: env() });
@@ -568,17 +587,16 @@ describe('maat check — requiresVerification transitions', () => {
 			expect(eventsAfter.length).toBe(eventsBefore.length);
 
 			const event = await lastEventForFingerprint(ledger.path, VERIFY_FINGERPRINT);
-			expect(event.type).toBe(FindingStatus.UNVERIFIED);
+			expect(event.type).toBe(FindingStatus.CANDIDATE);
 		},
 		TIMEOUT,
 	);
 
 	test(
-		'UNVERIFIED finding that disappears is auto-resolved',
+		'CANDIDATE finding that disappears is auto-resolved',
 		async () => {
-			await scenarioUnverified(ledger, VERIFY_FINDING);
+			await scenarioCandidate(ledger, VERIFY_FINDING);
 
-			// Run check against a project that does not produce the verification finding.
 			runCli(['check', '--ledger'], { config: SAMPLE_CONFIG, env: env() });
 
 			const event = await lastEventForFingerprint(ledger.path, VERIFY_FINGERPRINT);

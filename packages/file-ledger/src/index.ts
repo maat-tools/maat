@@ -1,6 +1,5 @@
 import { isAbsolute, join } from 'node:path';
 import {
-	type AxiomEvent,
 	defineLedgerBackend,
 	type FindingEvent,
 	FindingStatus,
@@ -12,7 +11,6 @@ import { LedgerBackendBase, type LedgerSnapshot } from '@maat-tools/core';
 import { appendToFile, pathExists, readFileContent, resolveProjectRoot } from '@maat-tools/utils';
 
 export type {
-	AxiomEvent,
 	FindingEvent,
 	LedgerBackend,
 	LedgerEvent,
@@ -25,7 +23,6 @@ type FilePathLedgerOptions = {
 const EMPTY_SNAPSHOT: LedgerSnapshot = {
 	lastEntryId: null,
 	findings: {},
-	axioms: {},
 };
 
 export class FilePathLedgerBackend extends LedgerBackendBase implements LedgerBackend {
@@ -56,7 +53,7 @@ export class FilePathLedgerBackend extends LedgerBackendBase implements LedgerBa
 			throw new Error('FilePathLedgerBackend: not initialized');
 		}
 
-		const current = 'fingerprint' in input ? this.cache.findings[input.fingerprint] : this.cache.axioms[input.axiomId];
+		const current = this.cache.findings[input.fingerprint];
 		this.assertValidTransition(current, input);
 
 		try {
@@ -66,14 +63,6 @@ export class FilePathLedgerBackend extends LedgerBackendBase implements LedgerBa
 		} catch (err) {
 			throw new Error(`FilePathLedgerBackend: failed to append event: ${(err as Error).message}`);
 		}
-	}
-
-	public async getAxiomByFingerprint(fingerprint: string): Promise<AxiomEvent | null> {
-		if (!this.initialized) {
-			throw new Error('FilePathLedgerBackend: not initialized');
-		}
-
-		return this.cache.axioms[fingerprint] ?? null;
 	}
 
 	public async getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null> {
@@ -96,14 +85,6 @@ export class FilePathLedgerBackend extends LedgerBackendBase implements LedgerBa
 				f.type === FindingStatus.OBSERVED ||
 				(f.type === FindingStatus.BASELINED && new Date(f.expiresAt).getTime() <= now),
 		);
-	}
-
-	public async getAllAxiomsState(): Promise<AxiomEvent[]> {
-		if (!this.initialized) {
-			throw new Error('FilePathLedgerBackend: not initialized');
-		}
-
-		return Object.values(this.cache.axioms);
 	}
 
 	public async getAllFindingsState(): Promise<FindingEvent[]> {

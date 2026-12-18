@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { FindingStatus, type LedgerEvent, type LedgerEventInput, type LedgerStorage } from '@maat-tools/contracts';
+import {
+	type FindingDetectionPayload,
+	type FindingState,
+	FindingStatus,
+	type LedgerEntryBase,
+	type LedgerEvent,
+	type LedgerEventInput,
+	type LedgerStorage,
+} from '@maat-tools/contracts';
 import { Ledger } from './index';
 
 class InMemoryLedgerStorage implements LedgerStorage {
@@ -34,7 +42,8 @@ class InMemoryLedgerStorage implements LedgerStorage {
 	}
 }
 
-const OBSERVED: LedgerEventInput = {
+const OBSERVED: Omit<LedgerEntryBase, 'entryId' | 'runId'> &
+	FindingDetectionPayload & { readonly type: typeof FindingStatus.OBSERVED } = {
 	type: FindingStatus.OBSERVED,
 	timestamp: '2026-01-01T00:00:00.000Z',
 	fingerprint: 'fp1',
@@ -42,6 +51,7 @@ const OBSERVED: LedgerEventInput = {
 	instanceId: 'rule@v1',
 	message: 'test finding',
 	artifacts: [],
+	requiresVerification: false,
 };
 
 const OBSERVED_2: LedgerEventInput = {
@@ -52,6 +62,7 @@ const OBSERVED_2: LedgerEventInput = {
 	instanceId: 'rule@v1',
 	message: 'second finding',
 	artifacts: [],
+	requiresVerification: false,
 };
 
 const FUTURE_EXPIRY = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -61,10 +72,6 @@ const BASELINED: LedgerEventInput = {
 	type: FindingStatus.BASELINED,
 	timestamp: '2026-01-02T00:00:00.000Z',
 	fingerprint: 'fp1',
-	ruleId: 'rule@v1',
-	instanceId: 'rule@v1',
-	message: 'test finding',
-	artifacts: [],
 	expiresAt: FUTURE_EXPIRY,
 };
 
@@ -112,7 +119,7 @@ describe('Ledger', () => {
 	});
 
 	test('calls optional storage.initialize and folds pre-existing events on initialize', async () => {
-		const existing: LedgerEvent = {
+		const existing: LedgerEvent & FindingState = {
 			...OBSERVED,
 			entryId: 'entry-1',
 			runId: 'run-1',
@@ -169,5 +176,138 @@ describe('Ledger', () => {
 		const notBaselined = await ledger.getNotBaselinedFindingsState();
 		expect(notBaselined).toHaveLength(1);
 		expect(notBaselined[0]?.fingerprint).toBe('fp2');
+	});
+
+	test('folds lean baselined transition onto prior candidate detection event into FindingState', async () => {
+		const candidateEvent: LedgerEvent = {
+			entryId: 'entry-1',
+			runId: 'run-1',
+			type: FindingStatus.CANDIDATE,
+			timestamp: '2026-01-01T00:00:00.000Z',
+			fingerprint: 'fp-candidate',
+			ruleId: 'rule@v1',
+			instanceId: 'rule@v1#1',
+			message: 'candidate finding',
+			artifacts: [{ kind: 'file', data: { path: 'src/a.ts' } }],
+			requiresVerification: true,
+			codeHash: 'hash-123',
+		};
+		const leanBaselinedEvent: LedgerEvent = {
+			entryId: 'entry-2',
+			runId: 'run-2',
+			type: FindingStatus.BASELINED,
+			timestamp: '2026-01-02T00:00:00.000Z',
+			fingerprint: 'fp-candidate',
+			expiresAt: FUTURE_EXPIRY,
+			reason: 'accepted for 30 days',
+		};
+		const storage = new InMemoryLedgerStorage([candidateEvent, leanBaselinedEvent]);
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+
+		const state = await ledger.getFindingByFingerprint('fp-candidate');
+		expect(state).toEqual({
+			entryId: 'entry-2',
+			runId: 'run-2',
+			timestamp: '2026-01-02T00:00:00.000Z',
+			fingerprint: 'fp-candidate',
+			type: FindingStatus.BASELINED,
+			ruleId: 'rule@v1',
+			instanceId: 'rule@v1#1',
+			message: 'candidate finding',
+			artifacts: [{ kind: 'file', data: { path: 'src/a.ts' } }],
+			requiresVerification: true,
+			codeHash: 'hash-123',
+			expiresAt: FUTURE_EXPIRY,
+			reason: 'accepted for 30 days',
+		});
+	});
+
+	test('folds lean verify, revoke, reopen, and resolve transitions while preserving detection payload', async () => {
+		const storage = new InMemoryLedgerStorage();
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+
+		await ledger.append({
+			type: FindingStatus.CANDIDATE,
+			timestamp: '2026-01-01T00:00:00.000Z',
+			fingerprint: 'fp-flow',
+			ruleId: 'rule@v1',
+			instanceId: 'rule@v1',
+			message: 'candidate flow',
+			artifacts: [],
+			requiresVerification: true,
+			codeHash: 'hash-flow',
+		});
+
+		await ledger.append({
+			type: FindingStatus.REVOKED,
+			timestamp: '2026-01-02T00:00:00.000Z',
+			fingerprint: 'fp-flow',
+			reason: 'false positive',
+		});
+		expect(await ledger.getFindingByFingerprint('fp-flow')).toMatchObject({
+			type: FindingStatus.REVOKED,
+			ruleId: 'rule@v1',
+			message: 'candidate flow',
+			requiresVerification: true,
+			codeHash: 'hash-flow',
+			reason: 'false positive',
+		});
+
+		await ledger.append({
+			type: FindingStatus.CANDIDATE,
+			timestamp: '2026-01-03T00:00:00.000Z',
+			fingerprint: 'fp-flow',
+		});
+		expect(await ledger.getFindingByFingerprint('fp-flow')).toMatchObject({
+			type: FindingStatus.CANDIDATE,
+			ruleId: 'rule@v1',
+			requiresVerification: true,
+			codeHash: 'hash-flow',
+		});
+
+		await ledger.append({
+			type: FindingStatus.OBSERVED,
+			timestamp: '2026-01-04T00:00:00.000Z',
+			fingerprint: 'fp-flow',
+			reason: 'confirmed',
+		});
+		expect(await ledger.getFindingByFingerprint('fp-flow')).toMatchObject({
+			type: FindingStatus.OBSERVED,
+			ruleId: 'rule@v1',
+			requiresVerification: true,
+			codeHash: 'hash-flow',
+			reason: 'confirmed',
+		});
+
+		await ledger.append({
+			type: FindingStatus.RESOLVED,
+			timestamp: '2026-01-05T00:00:00.000Z',
+			fingerprint: 'fp-flow',
+		});
+		const resolved = await ledger.getFindingByFingerprint('fp-flow');
+		expect(resolved?.type).toBe(FindingStatus.RESOLVED);
+		expect(resolved?.ruleId).toBe('rule@v1');
+		expect(resolved?.reason).toBeUndefined();
+	});
+
+	test('throws when a lean transition event has no prior detection event on append or initialize', async () => {
+		const storage = new InMemoryLedgerStorage();
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+
+		await expect(ledger.append(BASELINED)).rejects.toThrow('without a prior detection event');
+		expect(storage.appendCalls).toBe(0);
+
+		const orphanEvent: LedgerEvent = {
+			entryId: 'entry-orphan',
+			runId: 'run-orphan',
+			type: FindingStatus.RESOLVED,
+			timestamp: '2026-01-02T00:00:00.000Z',
+			fingerprint: 'fp-missing',
+		};
+		const brokenLedger = new Ledger(new InMemoryLedgerStorage([orphanEvent]));
+		await expect(brokenLedger.initialize()).rejects.toThrow('without a prior detection event');
 	});
 });

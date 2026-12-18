@@ -47,10 +47,6 @@ export class Baseline extends MaatCommandBase implements MaatCommand {
 				type: FindingStatus.BASELINED,
 				timestamp: new Date().toISOString(),
 				fingerprint: record.fingerprint,
-				ruleId: record.ruleId,
-				instanceId: record.instanceId,
-				message: record.message,
-				artifacts: record.artifacts,
 				expiresAt: expiresAt,
 			});
 		}

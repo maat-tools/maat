@@ -121,10 +121,7 @@ describe('maat resolve', () => {
 				type: FindingStatus.REVOKED,
 				timestamp: new Date().toISOString(),
 				fingerprint,
-				ruleId: SAMPLE_OUTPUT.ruleId,
-				instanceId: SAMPLE_OUTPUT.ruleId,
-				message: SAMPLE_OUTPUT.message,
-				artifacts: SAMPLE_OUTPUT.artifacts,
+				reason: 'false positive in test',
 			});
 
 			const result = runCli(['resolve', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });

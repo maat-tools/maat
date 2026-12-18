@@ -17,7 +17,10 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 			.requiredOption('--fingerprint <fingerprint>', 'Fingerprint of the finding to verify')
 			.option('--revoke', 'Dismiss a candidate finding as a false positive', false)
 			.option('--reopen', 'Reopen a previously revoked finding', false)
-			.option('--reason <reason>', 'Optional reason for confirming, dismissing, or reopening the finding')
+			.option(
+				'--reason <reason>',
+				'Reason for dismissing (required with --revoke), confirming, or reopening the finding',
+			)
 			.action((options: VerifyOptions) => this.action(options));
 	}
 
@@ -55,15 +58,17 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 		}
 
 		if (revoke) {
+			const trimmedReason = reason?.trim();
+			if (!trimmedReason) {
+				this.presenter.error('Revoking a finding requires a reason. Pass --reason <reason>.\n');
+				process.exit(1);
+			}
+
 			await this.ledger.append({
 				type: FindingStatus.REVOKED,
 				timestamp: new Date().toISOString(),
 				fingerprint,
-				ruleId: record.ruleId,
-				instanceId: record.instanceId,
-				message: record.message,
-				artifacts: record.artifacts,
-				...(reason ? { reason } : {}),
+				reason: trimmedReason,
 			});
 
 			this.presenter.log(`Finding "${fingerprint}" revoked.\n`);
@@ -74,11 +79,6 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 				type: FindingStatus.CANDIDATE,
 				timestamp: new Date().toISOString(),
 				fingerprint,
-				ruleId: record.ruleId,
-				instanceId: record.instanceId,
-				message: record.message,
-				artifacts: record.artifacts,
-				requiresVerification: true,
 				...(reason ? { reason } : {}),
 			});
 
@@ -90,11 +90,7 @@ export class Verify extends MaatCommandBase implements MaatCommand {
 			type: FindingStatus.OBSERVED,
 			timestamp: new Date().toISOString(),
 			fingerprint,
-			ruleId: record.ruleId,
-			instanceId: record.instanceId,
-			message: record.message,
-			artifacts: record.artifacts,
-			reason,
+			...(reason ? { reason } : {}),
 		});
 
 		this.presenter.log(`Finding "${fingerprint}" verified(moved to OBSERVED).\n`);

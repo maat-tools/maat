@@ -15,6 +15,7 @@ const OBSERVED: LedgerEvent = {
 	instanceId: 'rule@v1',
 	message: 'test finding',
 	artifacts: [],
+	requiresVerification: false,
 };
 
 const RESOLVED: LedgerEvent = {
@@ -23,10 +24,6 @@ const RESOLVED: LedgerEvent = {
 	type: FindingStatus.RESOLVED,
 	timestamp: new Date().toISOString(),
 	fingerprint: 'fp1',
-	ruleId: 'rule@v1',
-	instanceId: 'rule@v1',
-	message: 'test finding',
-	artifacts: [],
 };
 
 let dir = '';

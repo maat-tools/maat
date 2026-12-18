@@ -8,7 +8,7 @@ export interface CollectorRegistry {}
 export interface RuleRegistry {}
 
 // biome-ignore lint/suspicious/noEmptyInterface: intentionally empty for declaration merging
-export interface LedgerBackendRegistry {}
+export interface LedgerStorageRegistry {}
 
 // biome-ignore lint/suspicious/noEmptyInterface: intentionally empty for declaration merging
 export interface InsightRegistry {}

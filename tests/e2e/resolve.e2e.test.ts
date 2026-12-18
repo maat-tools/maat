@@ -117,7 +117,7 @@ describe('maat resolve', () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 
 			const fingerprint = await scenarioCandidate(ledger, SAMPLE_OUTPUT);
-			await ledger.backend.append({
+			await ledger.ledger.append({
 				type: FindingStatus.REVOKED,
 				timestamp: new Date().toISOString(),
 				fingerprint,

@@ -1,5 +1,5 @@
-import type { Finding, Insight, InsightResult, LedgerBackend } from '@maat-tools/contracts';
-import type { MaatConfig } from '@maat-tools/core';
+import type { Finding, Insight, InsightResult } from '@maat-tools/contracts';
+import type { Ledger, MaatConfig } from '@maat-tools/core';
 import type { Kernel } from '@maat-tools/kernel';
 import type { StdoutPresenter } from '@maat-tools/utils';
 import type { Command } from 'commander';
@@ -11,10 +11,10 @@ export abstract class MaatCommandBase {
 		protected kernel: Kernel,
 		protected insights: Insight[],
 		protected presenter: StdoutPresenter,
-		protected ledger: LedgerBackend | null,
+		protected ledger: Ledger | null,
 	) {}
 
-	protected isLedgerProvided(): this is { ledger: LedgerBackend } {
+	protected isLedgerProvided(): this is { ledger: Ledger } {
 		return this.ledger !== null;
 	}
 

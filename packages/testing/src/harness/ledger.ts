@@ -1,19 +1,22 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FilePathLedgerBackend } from '@maat-tools/file-ledger';
+import { Ledger } from '@maat-tools/core';
+import { FilePathLedgerStorage } from '@maat-tools/file-ledger';
 
 export class LedgerHarness {
 	public dir!: string;
 	public path!: string;
-	public backend!: FilePathLedgerBackend;
+	public storage!: FilePathLedgerStorage;
+	public ledger!: Ledger;
 
 	public async setup(): Promise<void> {
 		this.dir = join(tmpdir(), `maat-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		await mkdir(this.dir, { recursive: true });
 		this.path = join(this.dir, 'ledger.ndjson');
-		this.backend = new FilePathLedgerBackend({ path: this.path });
-		await this.backend.initialize();
+		this.storage = new FilePathLedgerStorage({ path: this.path });
+		this.ledger = new Ledger(this.storage);
+		await this.ledger.initialize();
 	}
 
 	public async teardown(): Promise<void> {

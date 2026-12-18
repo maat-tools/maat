@@ -5,10 +5,10 @@ import {
 	type FindingEvent,
 	FindingStatus,
 	type Insight,
-	type LedgerBackend,
-	type LedgerBackendRegistry,
 	type LedgerEvent,
 	type LedgerEventInput,
+	type LedgerStorage,
+	type LedgerStorageRegistry,
 	type Rule,
 	type RuleRegistry,
 } from '@maat-tools/contracts';
@@ -30,7 +30,7 @@ export type EnricherEntry = keyof EnricherRegistry | RegistryTuples<EnricherRegi
 
 export type InsightEntry = (string & {}) | [string & {}, Record<string, unknown>] | Insight;
 
-export type LedgerEntry = keyof LedgerBackendRegistry | RegistryTuples<LedgerBackendRegistry> | LedgerBackend;
+export type LedgerEntry = keyof LedgerStorageRegistry | RegistryTuples<LedgerStorageRegistry> | LedgerStorage;
 
 export type MaatConfig = {
 	check?: { strict: boolean };
@@ -58,20 +58,95 @@ export type LedgerSnapshot = {
 	readonly findings: Record<string, FindingEvent>;
 };
 
-export abstract class LedgerBackendBase implements LedgerBackend {
+const EMPTY_SNAPSHOT: LedgerSnapshot = {
+	lastEntryId: null,
+	findings: {},
+};
+
+export class Ledger {
 	private readonly runId = generateId();
+	private initialized = false;
+	private cache: LedgerSnapshot = EMPTY_SNAPSHOT;
 
-	public abstract initialize(): Promise<void>;
-	public abstract append(event: LedgerEventInput): Promise<void>;
-	public abstract getAllFindingsState(): Promise<FindingEvent[]>;
-	public abstract getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null>;
-	public abstract getNotBaselinedFindingsState(): Promise<FindingEvent[]>;
+	public constructor(private readonly storage: LedgerStorage) {}
 
-	protected stampEvent(input: LedgerEventInput): LedgerEvent {
+	public async initialize(): Promise<void> {
+		if (this.initialized) {
+			throw new Error('Ledger: already initialized');
+		}
+		await this.storage.initialize?.();
+		const events = await this.storage.readAll();
+		this.cache = events.reduce((snapshot, event) => this.applyEventLastWriteWins(snapshot, event), EMPTY_SNAPSHOT);
+		this.initialized = true;
+	}
+
+	public async append(input: LedgerEventInput): Promise<void> {
+		this.assertInitialized();
+
+		const current = this.cache.findings[input.fingerprint];
+		this.assertValidTransition(current, input);
+
+		const event = this.stampEvent(input);
+		await this.storage.append(event);
+		this.cache = this.applyEventLastWriteWins(this.cache, event);
+	}
+
+	public async appendMany(inputs: readonly LedgerEventInput[]): Promise<void> {
+		this.assertInitialized();
+
+		if (inputs.length === 0) {
+			return;
+		}
+
+		let nextSnapshot = this.cache;
+		const stampedEvents: LedgerEvent[] = [];
+
+		for (const input of inputs) {
+			const current = nextSnapshot.findings[input.fingerprint];
+			this.assertValidTransition(current, input);
+
+			const event = this.stampEvent(input);
+			stampedEvents.push(event);
+			nextSnapshot = this.applyEventLastWriteWins(nextSnapshot, event);
+		}
+
+		await this.storage.appendMany(stampedEvents);
+		this.cache = nextSnapshot;
+	}
+
+	public async getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null> {
+		this.assertInitialized();
+		return this.cache.findings[fingerprint] ?? null;
+	}
+
+	public async getNotBaselinedFindingsState(): Promise<FindingEvent[]> {
+		this.assertInitialized();
+
+		const now = Date.now();
+
+		return Object.values(this.cache.findings).filter(
+			(finding) =>
+				finding.type === FindingStatus.OBSERVED ||
+				(finding.type === FindingStatus.BASELINED && new Date(finding.expiresAt).getTime() <= now),
+		);
+	}
+
+	public async getAllFindingsState(): Promise<FindingEvent[]> {
+		this.assertInitialized();
+		return Object.values(this.cache.findings);
+	}
+
+	private assertInitialized(): void {
+		if (!this.initialized) {
+			throw new Error('Ledger: not initialized');
+		}
+	}
+
+	private stampEvent(input: LedgerEventInput): LedgerEvent {
 		return { entryId: generateId(), runId: this.runId, ...input };
 	}
 
-	protected assertValidTransition(current: LedgerEvent | undefined, input: LedgerEventInput): void {
+	private assertValidTransition(current: LedgerEvent | undefined, input: LedgerEventInput): void {
 		const doesNotExist = current === undefined;
 		if (doesNotExist) {
 			return;
@@ -91,7 +166,7 @@ export abstract class LedgerBackendBase implements LedgerBackend {
 		}
 	}
 
-	protected applyEventLastWriteWins(snapshot: LedgerSnapshot, event: LedgerEvent): LedgerSnapshot {
+	private applyEventLastWriteWins(snapshot: LedgerSnapshot, event: LedgerEvent): LedgerSnapshot {
 		return {
 			lastEntryId: event.entryId,
 			findings: { ...snapshot.findings, [event.fingerprint]: event },
@@ -106,7 +181,7 @@ export {
 	defineEnricher,
 	defineInsight,
 	defineInsightSet,
-	defineLedgerBackend,
+	defineLedgerStorage,
 	defineRule,
 	defineRuleBuilder,
 	defineRuleSet,
@@ -117,9 +192,10 @@ export {
 	isEnricherFactory,
 	isInsightFactory,
 	isInsightSet,
-	isLedgerBackendFactory,
+	isLedgerStorage,
+	isLedgerStorageFactory,
 	isRuleBuilder,
-	type LedgerBackend,
+	type LedgerStorage,
 	type Rule,
 	type RuleBuilder,
 } from '@maat-tools/contracts';

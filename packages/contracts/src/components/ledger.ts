@@ -1,6 +1,6 @@
 import type { Artifact } from './types';
 
-export const LEDGER_BACKEND_FACTORY_BRAND = Symbol.for('maat.LedgerBackendFactory');
+export const LEDGER_STORAGE_FACTORY_BRAND = Symbol.for('maat.LedgerStorageFactory');
 
 export const FindingStatus = {
 	OBSERVED: 'finding.observed',
@@ -67,28 +67,46 @@ export type LedgerEvent = FindingEvent;
 
 export type LedgerEventInput = WithoutEntryId<LedgerEvent>;
 
-export interface LedgerBackend {
-	initialize(): Promise<void>;
-	append(event: LedgerEventInput): Promise<void>;
-	getFindingByFingerprint(fingerprint: string): Promise<FindingEvent | null>;
-	getNotBaselinedFindingsState(): Promise<FindingEvent[]>;
-	getAllFindingsState(): Promise<FindingEvent[]>;
+export interface LedgerStorage {
+	initialize?(): Promise<void>;
+	readAll(): Promise<LedgerEvent[]>;
+	append(event: LedgerEvent): Promise<void>;
+	appendMany(events: readonly LedgerEvent[]): Promise<void>;
 }
 
-export type LedgerBackendFactory<TConfig = Record<string, never>> = (config: TConfig) => LedgerBackend;
+export type LedgerStorageFactory<TConfig = Record<string, never>> = (config: TConfig) => LedgerStorage;
 
-export type BrandedLedgerBackendFactory<TConfig = Record<string, never>> = LedgerBackendFactory<TConfig> & {
-	readonly [LEDGER_BACKEND_FACTORY_BRAND]: true;
+export type BrandedLedgerStorageFactory<TConfig = Record<string, never>> = LedgerStorageFactory<TConfig> & {
+	readonly [LEDGER_STORAGE_FACTORY_BRAND]: true;
 };
 
-export function defineLedgerBackend<TConfig>(
-	factory: LedgerBackendFactory<TConfig>,
-): BrandedLedgerBackendFactory<TConfig> {
+export function defineLedgerStorage<TConfig>(
+	factory: LedgerStorageFactory<TConfig>,
+): BrandedLedgerStorageFactory<TConfig> {
 	return Object.assign(factory, {
-		[LEDGER_BACKEND_FACTORY_BRAND]: true as const,
+		[LEDGER_STORAGE_FACTORY_BRAND]: true as const,
 	});
 }
 
-export function isLedgerBackendFactory(fn: unknown): fn is BrandedLedgerBackendFactory<unknown> {
-	return typeof fn === 'function' && (fn as unknown as Record<symbol, unknown>)[LEDGER_BACKEND_FACTORY_BRAND] === true;
+export function isLedgerStorageFactory(fn: unknown): fn is BrandedLedgerStorageFactory<unknown> {
+	return typeof fn === 'function' && LEDGER_STORAGE_FACTORY_BRAND in fn && fn[LEDGER_STORAGE_FACTORY_BRAND] === true;
+}
+
+export function isLedgerStorage(obj: unknown): obj is LedgerStorage {
+	if (typeof obj !== 'object' || obj === null) {
+		return false;
+	}
+
+	const hasValidInitialize =
+		!('initialize' in obj) || obj.initialize === undefined || typeof obj.initialize === 'function';
+
+	return (
+		hasValidInitialize &&
+		'readAll' in obj &&
+		typeof obj.readAll === 'function' &&
+		'append' in obj &&
+		typeof obj.append === 'function' &&
+		'appendMany' in obj &&
+		typeof obj.appendMany === 'function'
+	);
 }

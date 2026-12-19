@@ -1,3 +1,4 @@
+export * from './classifier';
 export * from './collector';
 export * from './enricher';
 export * from './insight';

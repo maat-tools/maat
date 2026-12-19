@@ -1,4 +1,4 @@
-import type { Collector, Enricher, FactRegistry, Finding, Rule } from '@maat-tools/contracts';
+import type { AnyClassifier, AnyEnricher, Collector, FactRegistry, Finding, Rule } from '@maat-tools/contracts';
 import { generateFingerprint } from './fingerprint';
 
 export { generateFingerprint };
@@ -9,14 +9,25 @@ type StoredCollector = {
 	collect(options?: { requiredFactKeys?: Set<keyof FactRegistry> }): Promise<Partial<FactRegistry>>;
 };
 
+type StoredClassifier = {
+	readonly id: string;
+	readonly needFacts: readonly (keyof FactRegistry)[];
+	readonly provideFacts: readonly (keyof FactRegistry)[];
+	classify(
+		facts?: Partial<FactRegistry>,
+		options?: { useCache?: boolean },
+	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
+};
+
 type StoredEnricher = {
 	readonly id: string;
 	readonly needFacts: readonly (keyof FactRegistry)[];
+	readonly optionalNeedFacts?: readonly (keyof FactRegistry)[];
 	readonly provideFacts: readonly (keyof FactRegistry)[];
 	enrich(
 		facts?: Partial<FactRegistry>,
 		options?: { useCache?: boolean },
-	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number; cost?: number }>;
+	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
 };
 
 export type KernelResult = {
@@ -33,11 +44,12 @@ export type KernelProgressEvent =
 			enricherId: string;
 			index: number;
 			total: number;
-			enriched: { usedTokens?: number; cost?: number };
+			enriched: { usedTokens?: number };
 	  };
 
 export class Kernel {
 	private collectors: StoredCollector[] = [];
+	private classifiers: StoredClassifier[] = [];
 	private enrichers: StoredEnricher[] = [];
 	private rules: Rule[] = [];
 
@@ -59,9 +71,28 @@ export class Kernel {
 		return this;
 	}
 
-	public registerEnricher<TNeeds extends keyof FactRegistry, TProduces extends keyof FactRegistry>(
-		enricher: Enricher<TNeeds, TProduces>,
-	): this {
+	public registerClassifier(classifier: AnyClassifier): this {
+		if (!classifier.id || classifier.id.trim() === '') {
+			throw new Error('Classifier must have a non-empty id');
+		}
+		if (this.classifiers.some((c) => c.id === classifier.id)) {
+			throw new Error(`Classifier with id "${classifier.id}" is already registered`);
+		}
+		if (!Array.isArray(classifier.needFacts)) {
+			throw new Error(`Classifier "${classifier.id}" must have a needFacts array`);
+		}
+		if (!Array.isArray(classifier.provideFacts) || classifier.provideFacts.length === 0) {
+			throw new Error(`Classifier "${classifier.id}" must declare at least one fact in provideFacts`);
+		}
+		if (typeof classifier.classify !== 'function') {
+			throw new Error(`Classifier "${classifier.id}" must implement classify()`);
+		}
+		this.classifiers.push(classifier);
+
+		return this;
+	}
+
+	public registerEnricher(enricher: AnyEnricher): this {
 		if (!enricher.id || enricher.id.trim() === '') {
 			throw new Error('Enricher must have a non-empty id');
 		}
@@ -127,6 +158,7 @@ export class Kernel {
 
 		const requiredFacts = [
 			...new Set(this.rules.flatMap((rule) => rule.needFacts)),
+			...new Set(this.classifiers.flatMap((classifier) => classifier.needFacts)),
 			...new Set(this.enrichers.flatMap((enricher) => enricher.needFacts)),
 		];
 		const requiredFactKeys = new Set<keyof FactRegistry>(requiredFacts);
@@ -145,41 +177,50 @@ export class Kernel {
 			facts = this.mergeFacts(facts, collected);
 		}
 
+		const classifierResults = await Promise.all(
+			this.classifiers.map(async (classifier) => {
+				if (classifier.needFacts.length === 0) {
+					const classified = await classifier.classify(undefined, { useCache: options?.useCache ?? true });
+					factsRequiringVerification.set(classifier.id, [...classifier.provideFacts]);
+					return classified;
+				}
+
+				const hasFacts = classifier.needFacts.every((key) => key in facts);
+				if (!hasFacts) {
+					return { facts: {} };
+				}
+
+				const classified = await classifier.classify(
+					Object.fromEntries(classifier.needFacts.map((key) => [key, facts[key]])),
+					{ useCache: options?.useCache ?? true },
+				);
+				factsRequiringVerification.set(classifier.id, [...classifier.provideFacts]);
+				return classified;
+			}),
+		);
+
+		for (const classified of classifierResults) {
+			facts = this.mergeFacts(facts, classified.facts);
+		}
+
 		const enricherResults = await Promise.all(
 			this.enrichers.map(async (enricher, i) => {
 				onProgress?.({ type: 'enricher:start', enricherId: enricher.id, index: i, total: this.enrichers.length });
 
-				if (enricher.needFacts.length === 0) {
-					const enriched = await enricher.enrich(undefined, { useCache: options?.useCache ?? true });
-					factsRequiringVerification.set(enricher.id, [...enricher.provideFacts]);
-
+				if (enricher.needFacts.length > 0 && !enricher.needFacts.every((key) => key in facts)) {
 					onProgress?.({
 						type: 'enricher:done',
 						enricherId: enricher.id,
 						index: i,
 						total: this.enrichers.length,
-						enriched: { usedTokens: enriched.usedTokens, cost: enriched.cost },
-					});
-
-					return { enriched, enricher };
-				}
-
-				const hasFacts = enricher.needFacts.every((key) => key in facts);
-				if (!hasFacts) {
-					onProgress?.({
-						type: 'enricher:done',
-						enricherId: enricher.id,
-						index: i,
-						total: this.enrichers.length,
-						enriched: { usedTokens: 0, cost: 0 },
+						enriched: { usedTokens: 0 },
 					});
 
 					return { enriched: { facts: {} }, enricher };
 				}
 
-				const enriched = await enricher.enrich(Object.fromEntries(enricher.needFacts.map((key) => [key, facts[key]])), {
-					useCache: options?.useCache ?? true,
-				});
+				const enricherInput = this.buildEnricherInput(enricher, facts);
+				const enriched = await enricher.enrich(enricherInput, { useCache: options?.useCache ?? true });
 				factsRequiringVerification.set(enricher.id, [...enricher.provideFacts]);
 
 				onProgress?.({
@@ -187,7 +228,7 @@ export class Kernel {
 					enricherId: enricher.id,
 					index: i,
 					total: this.enrichers.length,
-					enriched: { usedTokens: enriched.usedTokens, cost: enriched.cost },
+					enriched: { usedTokens: enriched.usedTokens },
 				});
 
 				return { enriched, enricher };
@@ -238,6 +279,18 @@ export class Kernel {
 			findings: this.deduplicateFindingsByFingerprint(findingsByRule.flatMap((r) => r.findings)),
 			warnings: findingsByRule.flatMap((r) => r.warnings ?? []),
 		};
+	}
+
+	private buildEnricherInput(
+		enricher: StoredEnricher,
+		facts: Partial<FactRegistry>,
+	): Partial<FactRegistry> | undefined {
+		const presentOptionalKeys = (enricher.optionalNeedFacts ?? []).filter((key) => key in facts);
+		if (enricher.needFacts.length === 0 && presentOptionalKeys.length === 0) {
+			return undefined;
+		}
+		const inputKeys = [...enricher.needFacts, ...presentOptionalKeys];
+		return Object.fromEntries(inputKeys.map((key) => [key, facts[key]]));
 	}
 
 	private deduplicateFindingsByFingerprint(findings: Finding[]): Finding[] {

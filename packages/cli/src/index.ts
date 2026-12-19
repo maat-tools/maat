@@ -1,5 +1,7 @@
 import {
 	type Insight,
+	isClassifier,
+	isClassifierFactory,
 	isCollector,
 	isCollectorFactory,
 	isEnricher,
@@ -10,6 +12,7 @@ import {
 	isLedgerStorage,
 	isLedgerStorageFactory,
 	isRule,
+	isRuleBundle,
 	isRuleFactory,
 	isRuleSet,
 } from '@maat-tools/contracts';
@@ -94,6 +97,7 @@ class MaatCLI {
 		}
 
 		await this.registerCollectors(loadedConfig.config);
+		await this.registerClassifiers(loadedConfig.config);
 		await this.registerEnrichers(loadedConfig.config);
 		await this.registerRules(loadedConfig.config);
 		await this.configureInsights(loadedConfig.config);
@@ -183,14 +187,67 @@ class MaatCLI {
 		}
 	}
 
+	private async registerClassifiers(maatConfig: MaatConfig) {
+		for (const entry of maatConfig.classifiers ?? []) {
+			if (isClassifier(entry)) {
+				this.kernel.registerClassifier(entry);
+				continue;
+			}
+
+			if (!isPluginEntry(entry)) {
+				throw new Error(
+					'Invalid classifier configuration entry. Provide a Classifier instance or a plugin identifier.',
+				);
+			}
+
+			const [classifierId, options] = resolveEntry(entry);
+			const factory = (await import(this.resolvePlugin(classifierId))).default;
+
+			if (!isClassifierFactory(factory)) {
+				throw new Error(
+					`Plugin "${classifierId}" default export is not a valid ClassifierFactory. ` +
+						`Use defineClassifier() from @maat-tools/contracts to define it.`,
+				);
+			}
+
+			const classifier = factory(options);
+
+			if (!isClassifier(classifier)) {
+				throw new Error(
+					`Plugin "${classifierId}" factory did not return a valid Classifier. ` +
+						`Ensure the returned object has id, needFacts, provideFacts, and classify().`,
+				);
+			}
+
+			this.kernel.registerClassifier(classifier);
+		}
+
+		for (const ruleEntry of maatConfig.rules) {
+			if (isRuleBundle(ruleEntry) && ruleEntry.classifier) {
+				this.kernel.registerClassifier(ruleEntry.classifier);
+			}
+		}
+	}
+
 	private async registerRules(maatConfig: MaatConfig) {
 		for (const ruleEntry of maatConfig.rules) {
+			if (isRuleBundle(ruleEntry)) {
+				this.kernel.registerRule(ruleEntry.rule);
+				continue;
+			}
+
 			if (isRule(ruleEntry)) {
 				this.kernel.registerRule(ruleEntry);
 				continue;
 			}
 
-			const [ruleId, options] = resolveEntry(ruleEntry as PluginEntry);
+			if (!isPluginEntry(ruleEntry)) {
+				throw new Error(
+					'Invalid rule configuration entry. Provide a Rule instance, a branded RuleBundle from defineRuleBundle(), or a plugin identifier.',
+				);
+			}
+
+			const [ruleId, options] = resolveEntry(ruleEntry);
 			const exported = (await import(this.resolvePlugin(ruleId))).default;
 
 			if (!isRuleFactory(exported) && !isRuleSet(exported)) {
@@ -247,6 +304,12 @@ class MaatCLI {
 			}
 
 			this.kernel.registerEnricher(enricher);
+		}
+
+		for (const ruleEntry of maatConfig.rules) {
+			if (isRuleBundle(ruleEntry) && ruleEntry.enricher) {
+				this.kernel.registerEnricher(ruleEntry.enricher);
+			}
 		}
 	}
 

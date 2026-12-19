@@ -2,11 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import {
 	defineRule,
 	defineRuleBuilder,
+	defineRuleBundle,
 	defineRuleSet,
 	isRule,
 	isRuleBuilder,
+	isRuleBundle,
 	isRuleFactory,
 	isRuleSet,
+	RULE_BUNDLE_BRAND,
 	RULE_FACTORY_BRAND,
 	RULE_SET_BRAND,
 } from './rule';
@@ -157,5 +160,63 @@ describe('isRuleBuilder', () => {
 
 	test('false for plain function', () => {
 		expect(isRuleBuilder(() => {})).toBe(false);
+	});
+});
+
+describe('defineRuleBundle', () => {
+	test('returns object with brand symbol and preserves members', () => {
+		const rule = {
+			instanceId: 'r',
+			id: 'r',
+			needFacts: [] as const,
+			evaluate: () => ({ findings: [] }),
+			describeArtifact: () => ({}),
+		};
+		const classifier = {
+			id: 'c',
+			needFacts: [] as const,
+			provideFacts: [] as const,
+			classify: async () => ({ facts: {} }),
+		};
+		const enricher = {
+			id: 'e',
+			needFacts: [] as const,
+			provideFacts: [] as const,
+			enrich: async () => ({ facts: {} }),
+		};
+
+		const bundle = defineRuleBundle({ rule, classifier, enricher });
+		expect(bundle[RULE_BUNDLE_BRAND]).toBe(true);
+		expect(bundle.rule).toBe(rule);
+		expect(bundle.classifier).toBe(classifier);
+		expect(bundle.enricher).toBe(enricher);
+	});
+});
+
+describe('isRuleBundle', () => {
+	test('true for branded bundle', () => {
+		const rule = {
+			instanceId: 'r',
+			id: 'r',
+			needFacts: [] as const,
+			evaluate: () => ({ findings: [] }),
+			describeArtifact: () => ({}),
+		};
+		expect(isRuleBundle(defineRuleBundle({ rule }))).toBe(true);
+	});
+
+	test('false for plain object with rule property', () => {
+		const rule = {
+			instanceId: 'r',
+			id: 'r',
+			needFacts: [] as const,
+			evaluate: () => ({ findings: [] }),
+			describeArtifact: () => ({}),
+		};
+		expect(isRuleBundle({ rule })).toBe(false);
+	});
+
+	test('false for null', () => {
+		expect(isRuleBundle(null)).toBe(false);
 	});
 });

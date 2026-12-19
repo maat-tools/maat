@@ -29,7 +29,7 @@ describe('connascence-rules exports', () => {
 		expect(new ConnascenceOfPositionArgsRule()).toBeInstanceOf(ConnascenceOfPositionArgsRule);
 		expect(new ConnascenceOfPositionStructRule()).toBeInstanceOf(ConnascenceOfPositionStructRule);
 		expect(new ConnascenceOfAlgorithmTechnicalRule()).toBeInstanceOf(ConnascenceOfAlgorithmTechnicalRule);
-		expect(() => new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' })).not.toThrow();
+		expect(() => new ConnascenceOfMeaningSemanticRule()).not.toThrow();
 	});
 
 	test('rule ids match registry names', () => {

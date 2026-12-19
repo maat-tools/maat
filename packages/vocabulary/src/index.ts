@@ -32,6 +32,7 @@ export type DependsOn = {
 			rootPath?: string;
 		};
 	};
+	isTypeOnly: boolean;
 };
 
 export type Package = {
@@ -118,6 +119,7 @@ export type AlgorithmicBinding = {
 	file: string;
 	location: SourceLocation;
 	containingFunction: string | null;
+	patternRolesCount: number;
 };
 
 export type PositionalSource = {

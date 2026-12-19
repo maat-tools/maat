@@ -16,6 +16,7 @@ function makeBinding(
 		file: 'test.ts',
 		location: { file: 'test.ts', line: 1 },
 		containingFunction: null,
+		patternRolesCount: 2,
 		...overrides,
 	};
 }

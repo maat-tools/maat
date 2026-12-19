@@ -705,3 +705,32 @@ describe('TSCollector.collect() — callGraph fact', () => {
 		expect(Array.isArray(sharedFacts.callGraph.edges)).toBe(true);
 	});
 });
+
+describe('TSCollector.collect() — mixed type-only imports deduplication', () => {
+	const tmpDir = resolve(import.meta.dir, '../../../tests/fixtures/mixed-type-imports-test');
+	let mixedFacts: TSCollectedFacts;
+
+	beforeAll(async () => {
+		const srcDir = resolve(tmpDir, 'src');
+		await mkdir(srcDir, { recursive: true });
+		const tsConfigPath = resolve(tmpDir, 'tsconfig.json');
+		await writeFile(tsConfigPath, JSON.stringify({ compilerOptions: {} }));
+		await writeFile(resolve(srcDir, 'dep.ts'), 'export type Foo = string;\nexport const bar = 1;\n');
+		await writeFile(resolve(srcDir, 'index.ts'), "import { type Foo, bar } from './dep';\nexport const x = bar;\n");
+
+		const collector = new TSCollector({ tsConfigFilePath: tsConfigPath });
+		mixedFacts = await collector.collect();
+	});
+
+	afterAll(async () => {
+		await rm(tmpDir, { recursive: true, force: true });
+	});
+
+	test('keeps both runtime and type-only DependsOn facts for a mixed import', () => {
+		const depFacts = mixedFacts.dependsOn.filter(
+			(dep) => dep.from.path.endsWith('src/index.ts') && dep.to.path.endsWith('src/dep'),
+		);
+		expect(depFacts).toHaveLength(2);
+		expect(depFacts.map((dep) => dep.isTypeOnly).sort()).toEqual([false, true]);
+	});
+});

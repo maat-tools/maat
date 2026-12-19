@@ -7,7 +7,7 @@ const ledgerPath = process.env['MAAT_TEST_LEDGER'];
 const echoInsight = {
 	id: 'test/echo@v1',
 	needRules: ['test@v1'],
-	analyze(findings: Array<{ fingerprint: string }>) {
+	analyze({ findings }: { readonly findings: readonly { readonly fingerprint: string }[]; readonly events: readonly unknown[] }) {
 		if (findings.length === 0) {
 			return [];
 		}

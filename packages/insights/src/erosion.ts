@@ -1,4 +1,11 @@
-import { defineInsight, type Finding, type Insight, type InsightResult } from '@maat-tools/contracts';
+import {
+	defineInsight,
+	type FindingState,
+	FindingStatus,
+	type Insight,
+	type InsightInput,
+	type InsightResult,
+} from '@maat-tools/contracts';
 import { isMatch } from '@maat-tools/utils';
 import type { DependsOn } from '@maat-tools/vocabulary';
 
@@ -40,9 +47,12 @@ export class ErosionInsight implements Insight {
 		'maat-tools/coupling-rules/layer-imports@v1',
 	];
 
-	public analyze(findings: Finding[]): InsightResult[] {
-		const churnEntries = this.collectChurn(findings);
-		const violatingBoundaries = this.collectViolatingBoundaries(findings);
+	public analyze(input: InsightInput): InsightResult[] {
+		const activeFindings = input.findings.filter(
+			(finding) => finding.type === FindingStatus.OBSERVED || finding.type === FindingStatus.BASELINED,
+		);
+		const churnEntries = this.collectChurn(activeFindings);
+		const violatingBoundaries = this.collectViolatingBoundaries(activeFindings);
 
 		const eroding = [...violatingBoundaries.values()]
 			.flatMap(({ boundary, rootGlob, violations }): ErodingBoundary[] => {
@@ -72,7 +82,7 @@ export class ErosionInsight implements Insight {
 		];
 	}
 
-	private collectChurn(findings: Finding[]): ChurnEntry[] {
+	private collectChurn(findings: readonly FindingState[]): ChurnEntry[] {
 		const entries: ChurnEntry[] = [];
 
 		for (const f of findings) {
@@ -95,7 +105,7 @@ export class ErosionInsight implements Insight {
 		return entries;
 	}
 
-	private collectViolatingBoundaries(findings: Finding[]): Map<string, ViolatingBoundary> {
+	private collectViolatingBoundaries(findings: readonly FindingState[]): Map<string, ViolatingBoundary> {
 		const violating = new Map<string, ViolatingBoundary>();
 		for (const f of findings) {
 			if (!this.isCouplingFinding(f.ruleId)) {
@@ -122,7 +132,7 @@ export class ErosionInsight implements Insight {
 		return violating;
 	}
 
-	private violationFromFinding(finding: Finding): ViolationEntry {
+	private violationFromFinding(finding: FindingState): ViolationEntry {
 		const dependsOnArtifact = finding.artifacts.find((artifact) => artifact.kind === 'dependsOn');
 		const data = dependsOnArtifact?.data as DependsOn | undefined;
 

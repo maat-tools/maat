@@ -10,6 +10,7 @@ import {
 	type FindingState,
 	FindingStatus,
 	type Insight,
+	type InsightRegistry,
 	type LedgerEvent,
 	type LedgerEventInput,
 	type LedgerStorage,
@@ -35,7 +36,7 @@ export type ClassifierEntry = keyof ClassifierRegistry | RegistryTuples<Classifi
 
 export type EnricherEntry = keyof EnricherRegistry | RegistryTuples<EnricherRegistry> | AnyEnricher;
 
-export type InsightEntry = (string & {}) | [string & {}, Record<string, unknown>] | Insight;
+export type InsightEntry = keyof InsightRegistry | RegistryTuples<InsightRegistry> | Insight;
 
 export type LedgerEntry = keyof LedgerStorageRegistry | RegistryTuples<LedgerStorageRegistry> | LedgerStorage;
 
@@ -155,6 +156,11 @@ export class Ledger {
 	public async getAllFindingsState(): Promise<FindingState[]> {
 		this.assertInitialized();
 		return Object.values(this.cache.findings);
+	}
+
+	public async getAllEvents(): Promise<LedgerEvent[]> {
+		this.assertInitialized();
+		return this.storage.readAll();
 	}
 
 	private assertInitialized(): void {

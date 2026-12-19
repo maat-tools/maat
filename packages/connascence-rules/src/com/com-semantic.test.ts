@@ -27,59 +27,32 @@ function makeCandidate(
 ): CoMCandidate {
 	return {
 		signature: makeSignature(overrides.signature ?? {}),
-		confidence: 0.9,
 		reason: 'literal values encode implicit roles',
 		...overrides,
 	};
 }
 
-// ── constructor ──────────────────────────────────────────────────────────────
-
-describe('ConnascenceOfMeaningSemanticRule constructor', () => {
-	test('throws when threshold is missing', () => {
-		expect(() => new ConnascenceOfMeaningSemanticRule()).toThrow('Threshold option is required');
-	});
-
-	test('throws when threshold is undefined', () => {
-		expect(() => new ConnascenceOfMeaningSemanticRule(undefined)).toThrow('Threshold option is required');
-	});
-});
-
-// ── evaluate ─────────────────────────────────────────────────────────────────
-
 describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 	test('no candidates → no findings', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		expect(rule.evaluate({ comCandidates: [] }).findings).toHaveLength(0);
 	});
 
 	test('missing comCandidates capability → treated as empty', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		const { findings } = rule.evaluate({ comCandidates: undefined as unknown as CoMCandidate[] });
 		expect(findings).toHaveLength(0);
 	});
 
-	test('confidence below threshold → no finding', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.9' });
-		const { findings } = rule.evaluate({ comCandidates: [makeCandidate({ confidence: 0.89 })] });
-		expect(findings).toHaveLength(0);
-	});
-
-	test('confidence at threshold → finding produced', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.9' });
-		const { findings } = rule.evaluate({ comCandidates: [makeCandidate({ confidence: 0.9 })] });
+	test('candidate → finding produced without threshold option', () => {
+		const rule = new ConnascenceOfMeaningSemanticRule();
+		const { findings } = rule.evaluate({ comCandidates: [makeCandidate()] });
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.ruleId).toBe('maat-tools/connascence-rules/com-semantic@v1');
 	});
 
-	test('confidence above threshold → finding produced', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
-		const { findings } = rule.evaluate({ comCandidates: [makeCandidate({ confidence: 0.8 })] });
-		expect(findings).toHaveLength(1);
-	});
-
-	test('message includes duplicated value, function name, file, reason and confidence', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+	test('message includes duplicated value, function name, file, and reason without confidence', () => {
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		const { findings } = rule.evaluate({
 			comCandidates: [
 				makeCandidate({
@@ -96,7 +69,6 @@ describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 							],
 						},
 					}),
-					confidence: 0.85,
 					reason: 'sentinel reused',
 				}),
 			],
@@ -107,11 +79,11 @@ describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 		expect(message).toContain('resolveUser');
 		expect(message).toContain('/src/users.ts');
 		expect(message).toContain('sentinel reused');
-		expect(message).toContain('0.85');
+		expect(message).not.toContain('confidence');
 	});
 
 	test('value string joins return sites with guard snippets', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		const { findings } = rule.evaluate({
 			comCandidates: [
 				makeCandidate({
@@ -133,7 +105,7 @@ describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 	});
 
 	test('duplicatedValues lists only values that appear more than once', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		const { findings } = rule.evaluate({
 			comCandidates: [
 				makeCandidate({
@@ -157,7 +129,7 @@ describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 	});
 
 	test('multiple candidates → multiple findings', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		const { findings } = rule.evaluate({
 			comCandidates: [
 				makeCandidate({ signature: makeSignature({ name: 'fnA' }) }),
@@ -168,7 +140,7 @@ describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 	});
 
 	test('artifacts map every return site', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+		const rule = new ConnascenceOfMeaningSemanticRule();
 		const { findings } = rule.evaluate({
 			comCandidates: [
 				makeCandidate({
@@ -189,20 +161,12 @@ describe('ConnascenceOfMeaningSemanticRule.evaluate()', () => {
 
 		expect(findings[0]?.artifacts).toHaveLength(3);
 	});
-
-	test('threshold of "1" only includes perfect confidence', () => {
-		const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '1' });
-		const { findings } = rule.evaluate({
-			comCandidates: [makeCandidate({ confidence: 1 }), makeCandidate({ confidence: 0.99 })],
-		});
-		expect(findings).toHaveLength(1);
-	});
 });
 
 // ── describeArtifact ──────────────────────────────────────────────────────────
 
 describe('ConnascenceOfMeaningSemanticRule.describeArtifact()', () => {
-	const rule = new ConnascenceOfMeaningSemanticRule({ threshold: '0.5' });
+	const rule = new ConnascenceOfMeaningSemanticRule();
 
 	test('com-semantic artifact with column → location includes column', () => {
 		const described = rule.describeArtifact({

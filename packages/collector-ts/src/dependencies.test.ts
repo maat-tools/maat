@@ -64,10 +64,44 @@ describe('collectDependsOn() — import declarations', () => {
 		expect(deps).toHaveLength(0);
 	});
 
-	test('ignores type-only imports', () => {
-		const { sourceFile, file } = projectFromSource("import type { Foo } from './foo';");
+	test('collects type-only and value imports with isTypeOnly flag', () => {
+		const { sourceFile, file } = projectFromSource("import type { Foo } from './a';\nimport { bar } from './b';");
 		const deps = collectDependsOn(sourceFile, file);
-		expect(deps).toHaveLength(0);
+		const typeDep = deps.find((dep) => dep.to.path.endsWith('src/a'));
+		const valueDep = deps.find((dep) => dep.to.path.endsWith('src/b'));
+		expect(typeDep).toBeDefined();
+		expect(typeDep?.isTypeOnly).toBe(true);
+		expect(valueDep).toBeDefined();
+		expect(valueDep?.isTypeOnly).toBe(false);
+	});
+
+	test('marks inline type-only named imports as isTypeOnly: true', () => {
+		const { sourceFile, file } = projectFromSource("import { type Foo } from './a';");
+		const deps = collectDependsOn(sourceFile, file);
+		expect(deps).toHaveLength(1);
+		expect(deps[0]?.to.path.endsWith('src/a')).toBe(true);
+		expect(deps[0]?.isTypeOnly).toBe(true);
+	});
+
+	test('emits both runtime and type-only facts for mixed named imports', () => {
+		const { sourceFile, file } = projectFromSource("import { type Foo, bar } from './a';");
+		const deps = collectDependsOn(sourceFile, file);
+		expect(deps).toHaveLength(2);
+		expect(deps.map((dep) => dep.isTypeOnly).sort()).toEqual([false, true]);
+	});
+
+	test('emits both runtime and type-only facts for default plus inline type imports', () => {
+		const { sourceFile, file } = projectFromSource("import Def, { type Foo } from './a';");
+		const deps = collectDependsOn(sourceFile, file);
+		expect(deps).toHaveLength(2);
+		expect(deps.map((dep) => dep.isTypeOnly).sort()).toEqual([false, true]);
+	});
+
+	test('marks side-effect imports as isTypeOnly: false', () => {
+		const { sourceFile, file } = projectFromSource("import './side-effect';");
+		const deps = collectDependsOn(sourceFile, file);
+		expect(deps).toHaveLength(1);
+		expect(deps[0]?.isTypeOnly).toBe(false);
 	});
 
 	test('keeps value imports', () => {

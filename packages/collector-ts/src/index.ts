@@ -151,7 +151,7 @@ export class TSCollector
 			),
 			dependsOn: this.deduplicateFacts<DependsOn>(
 				mergedASTFacts.dependsOn,
-				(d) => `${d.from.path}:${d.from.location.line}:${d.from.location.column}:${d.to.path}`,
+				(d) => `${d.from.path}:${d.from.location.line}:${d.from.location.column}:${d.to.path}:${d.isTypeOnly}`,
 			),
 			functionSignatures: this.deduplicateFacts<FunctionSignature>(
 				mergedASTFacts.functionSignatures,

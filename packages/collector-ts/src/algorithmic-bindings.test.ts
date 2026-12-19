@@ -144,4 +144,16 @@ describe('collectAlgorithmicBindings()', () => {
 		]);
 		expect(binding?.containingFunction).toBe('Parser.parse');
 	});
+
+	test('records patternRolesCount from the pattern roles length', () => {
+		const { sourceFile, file } = projectFromSource('const parts = "a,b".split(",");');
+		const [binding] = collectAlgorithmicBindings(sourceFile, file, [
+			{
+				id: 'pack-unpack',
+				roles: ['packer', 'unpacker'],
+				matchers: [{ role: 'unpacker', functionPattern: '\\.split$', literalArgIndex: 0 }],
+			},
+		]);
+		expect(binding?.patternRolesCount).toBe(2);
+	});
 });

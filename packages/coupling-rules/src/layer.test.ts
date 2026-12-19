@@ -27,6 +27,7 @@ function makeDep(
 			isExternal: opts.toExternal ?? true,
 			package: opts.toRootPath ? { name: toPath, rootPath: opts.toRootPath } : undefined,
 		},
+		isTypeOnly: false,
 	};
 }
 

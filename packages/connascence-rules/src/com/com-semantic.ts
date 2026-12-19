@@ -1,9 +1,7 @@
 import { type Artifact, defineRule, type Rule, type RuleOutput } from '@maat-tools/contracts';
 import { COM_ENRICHER_FACT_KEY, type CoMCandidate } from '@maat-tools/enricher-llm/com';
 
-export type CoMSemanticRuleOptions = {
-	threshold: `0.${string}` | '1';
-};
+export type CoMSemanticRuleOptions = Record<string, never>;
 
 declare module '@maat-tools/contracts' {
 	interface RuleRegistry {
@@ -16,24 +14,11 @@ export class ConnascenceOfMeaningSemanticRule implements Rule<typeof COM_ENRICHE
 	public readonly instanceId = this.id;
 	public readonly needFacts = [COM_ENRICHER_FACT_KEY] as const;
 
-	private readonly threshold: number;
-
-	public constructor(options?: CoMSemanticRuleOptions) {
-		if (!options?.threshold) {
-			throw new Error('Threshold option is required for ConnascenceOfMeaningSemanticRule');
-		}
-		this.threshold = Number(options.threshold);
-	}
-
 	public evaluate(facts: { comCandidates: CoMCandidate[] }): { findings: RuleOutput[] } {
 		const comCandidates = facts[COM_ENRICHER_FACT_KEY] ?? [];
 		const findings: RuleOutput[] = [];
 
 		for (const candidate of comCandidates) {
-			if (candidate.confidence < this.threshold) {
-				continue;
-			}
-
 			const value = candidate.signature.output.returnSites.reduce((acc, site) => {
 				const siteValue = site.guardSnippet ? `${site.value}[${site.guardSnippet}]` : site.value;
 
@@ -47,7 +32,7 @@ export class ConnascenceOfMeaningSemanticRule implements Rule<typeof COM_ENRICHE
 			findings.push({
 				ruleId: this.id,
 				ruleIdentifier: { value, kind },
-				message: `"${duplicatedValues.join(', ')}" value for the return type in function "${candidate.signature.name}" in file "${candidate.signature.file}" might be a sign of Connascence of Meaning. Reason: ${candidate.reason} (confidence: ${candidate.confidence})`,
+				message: `"${duplicatedValues.join(', ')}" value for the return type in function "${candidate.signature.name}" in file "${candidate.signature.file}" might be a sign of Connascence of Meaning. Reason: ${candidate.reason}`,
 				artifacts: candidate.signature.output.returnSites.map((site) => ({
 					kind: 'com-semantic' as const,
 					data: site,
@@ -72,4 +57,4 @@ export class ConnascenceOfMeaningSemanticRule implements Rule<typeof COM_ENRICHE
 	}
 }
 
-export default defineRule((options?: CoMSemanticRuleOptions) => new ConnascenceOfMeaningSemanticRule(options));
+export default defineRule(() => new ConnascenceOfMeaningSemanticRule());

@@ -4,8 +4,8 @@ import { FUNCTION_SIGNATURES_CAPABILITY, type FunctionSignature } from '@maat-to
 
 export type CoMCandidate = {
 	signature: FunctionSignature;
-	confidence: number;
 	reason: string;
+	codeHash?: string;
 };
 
 export const COM_ENRICHER_FACT_KEY = 'comCandidates' as const;
@@ -16,16 +16,14 @@ const COM_BATCH_RESPONSE_SCHEMA = {
 		type: 'object',
 		properties: {
 			isCoM: { type: 'boolean' },
-			confidence: { type: 'number' },
 			reason: { type: 'string' },
 		},
-		required: ['isCoM', 'confidence', 'reason'],
+		required: ['isCoM', 'reason'],
 	},
 } as const satisfies { type: 'array'; items: object };
 
 type CoMAssessment = {
 	isCoM: boolean;
-	confidence: number;
 	reason: string;
 };
 
@@ -47,7 +45,7 @@ For each function listed below, assess whether it exhibits CoM. Consider:
 3. Would a caller need out-of-band knowledge — a comment, a convention, or tribal knowledge — to correctly interpret the return value?
 
 Respond with a JSON array with one assessment object per function:
-[{ "isCoM": <boolean — true if CoM is present>, "confidence": <number 0.0–1.0>, "reason": <concise explanation> }]`;
+[{ "isCoM": <boolean — true if CoM is present>, "reason": <concise explanation> }]`;
 
 declare module '@maat-tools/contracts' {
 	interface FactRegistry {
@@ -98,7 +96,6 @@ export class CoMEnricherLLM
 			.filter(({ result }) => result.isCoM)
 			.map(({ item, result }) => ({
 				signature: item,
-				confidence: result.confidence,
 				reason: result.reason,
 			}));
 

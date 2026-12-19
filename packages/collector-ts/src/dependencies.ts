@@ -67,6 +67,7 @@ function buildDependsOn({
 	node,
 	value,
 	isExternal,
+	isTypeOnly,
 	packageInfo,
 }: {
 	file: string;
@@ -74,6 +75,7 @@ function buildDependsOn({
 	node: Node;
 	value: string;
 	isExternal: boolean;
+	isTypeOnly: boolean;
 	packageInfo: PackageInfo | null;
 }): DependsOn {
 	return {
@@ -87,6 +89,7 @@ function buildDependsOn({
 			isExternal,
 			...(isExternal ? { package: { name: value } } : {}),
 		},
+		isTypeOnly,
 	};
 }
 
@@ -113,6 +116,7 @@ export function collectDependsOn(sourceFile: SourceFile, file: string): DependsO
 				node: arg,
 				value,
 				isExternal,
+				isTypeOnly: false,
 				packageInfo,
 			});
 		})
@@ -134,27 +138,59 @@ export function collectDependsOn(sourceFile: SourceFile, file: string): DependsO
 				node: arg,
 				value,
 				isExternal,
+				isTypeOnly: false,
 				packageInfo,
 			});
 		})
 		.filter((d): d is DependsOn => d !== undefined);
 
-	const importCalls = sourceFile
-		.getImportDeclarations()
-		.filter((decl) => !decl.isTypeOnly())
-		.map((decl) => {
-			const value = decl.getModuleSpecifierValue();
-			const isExternal = !internalImport(value);
+	const importCalls = sourceFile.getImportDeclarations().flatMap((decl) => {
+		const value = decl.getModuleSpecifierValue();
+		const isExternal = !internalImport(value);
+		const node = decl.getModuleSpecifier();
 
-			return buildDependsOn({
+		if (decl.isTypeOnly()) {
+			return [
+				buildDependsOn({
+					file,
+					absoluteFile,
+					node,
+					value,
+					isExternal,
+					isTypeOnly: true,
+					packageInfo,
+				}),
+			];
+		}
+
+		const namedImports = decl.getNamedImports();
+		const hasTypeOnlyImport = namedImports.some((named) => named.isTypeOnly());
+		const hasRuntimeImport =
+			decl.getDefaultImport() !== undefined ||
+			decl.getNamespaceImport() !== undefined ||
+			namedImports.length === 0 ||
+			namedImports.some((named) => !named.isTypeOnly());
+
+		const isTypeOnlyFlags: boolean[] = [];
+		if (hasRuntimeImport) {
+			isTypeOnlyFlags.push(false);
+		}
+		if (hasTypeOnlyImport) {
+			isTypeOnlyFlags.push(true);
+		}
+
+		return isTypeOnlyFlags.map((isTypeOnly) =>
+			buildDependsOn({
 				file,
 				absoluteFile,
-				node: decl.getModuleSpecifier(),
+				node,
 				value,
 				isExternal,
+				isTypeOnly,
 				packageInfo,
-			});
-		});
+			}),
+		);
+	});
 
 	return [...requireCalls, ...dynamicImportCalls, ...importCalls];
 }

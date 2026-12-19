@@ -49,6 +49,7 @@ function buildBinding(params: {
 	file: string;
 	node: Node;
 	containingFunction: string | null;
+	patternRolesCount: number;
 }): AlgorithmicBinding {
 	return {
 		patternId: params.patternId,
@@ -62,6 +63,7 @@ function buildBinding(params: {
 			column: params.node.getStartLinePos(),
 		},
 		containingFunction: params.containingFunction,
+		patternRolesCount: params.patternRolesCount,
 	};
 }
 
@@ -98,6 +100,7 @@ function collectTemplateBindings(
 	file: string,
 	patternId: string,
 	role: string,
+	patternRolesCount: number,
 ): AlgorithmicBinding[] {
 	const bindings: AlgorithmicBinding[] = [];
 
@@ -116,6 +119,7 @@ function collectTemplateBindings(
 					file,
 					node,
 					containingFunction: getContainingFunctionName(templateNode),
+					patternRolesCount,
 				}),
 			);
 		}
@@ -132,6 +136,7 @@ function collectCallBindings(
 	functionRegex: RegExp,
 	literalArgIndex: number | undefined,
 	expressionKind: 'call' | 'new',
+	patternRolesCount: number,
 ): AlgorithmicBinding[] {
 	const bindings: AlgorithmicBinding[] = [];
 	const targetKind = expressionKind === 'new' ? SyntaxKind.NewExpression : SyntaxKind.CallExpression;
@@ -160,6 +165,7 @@ function collectCallBindings(
 					file,
 					node,
 					containingFunction: getContainingFunctionName(exprNode),
+					patternRolesCount,
 				}),
 			);
 		} else {
@@ -172,6 +178,7 @@ function collectCallBindings(
 					file,
 					node,
 					containingFunction: getContainingFunctionName(exprNode),
+					patternRolesCount,
 				}),
 			);
 		}
@@ -192,10 +199,11 @@ export function collectAlgorithmicBindings(
 	const bindings: AlgorithmicBinding[] = [];
 
 	for (const pattern of patterns) {
+		const patternRolesCount = pattern.roles.length;
 		for (const matcher of pattern.matchers) {
 			const expressionKind = matcher.expressionKind ?? 'call';
 			if (expressionKind === 'template') {
-				bindings.push(...collectTemplateBindings(sourceFile, file, pattern.id, matcher.role));
+				bindings.push(...collectTemplateBindings(sourceFile, file, pattern.id, matcher.role, patternRolesCount));
 			} else {
 				bindings.push(
 					...collectCallBindings(
@@ -206,6 +214,7 @@ export function collectAlgorithmicBindings(
 						new RegExp(matcher.functionPattern),
 						matcher.literalArgIndex,
 						expressionKind,
+						patternRolesCount,
 					),
 				);
 			}

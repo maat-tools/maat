@@ -58,6 +58,7 @@ function couplingFinding(
 			location: { file, line: 1 },
 		},
 		to: { path: 'node:crypto', isExternal: true },
+		isTypeOnly: false,
 	};
 
 	return makeState(

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Collector, Enricher, Rule } from '@maat-tools/contracts';
+import type { Classifier, Collector, Enricher, Rule } from '@maat-tools/contracts';
 import { makeCollector, makeRule } from '@maat-tools/testing';
 import { Kernel } from './index';
 
@@ -196,6 +196,64 @@ describe('Kernel.run with enrichers', () => {
 			.run({ useCache: false });
 
 		expect(seenOptions).toEqual([{ useCache: false }]);
+	});
+
+	test('enricher with optionalNeedFacts runs without classifier fact and receives only needFacts', async () => {
+		let receivedFacts: Record<string, unknown> | undefined;
+		const enricher: Enricher<'testFacts', 'enrichedFacts', 'otherFacts'> = {
+			id: 'optional-enricher',
+			needFacts: ['testFacts'] as const,
+			optionalNeedFacts: ['otherFacts'] as const,
+			provideFacts: ['enrichedFacts'] as const,
+			enrich: async (facts) => {
+				receivedFacts = facts;
+				return { facts: { enrichedFacts: facts?.testFacts ?? [] } };
+			},
+		};
+
+		const { findings } = await new Kernel()
+			.registerCollector(makeCollector(['a']))
+			.registerEnricher(enricher)
+			.registerRule(makeRuleConsumingEnriched())
+			.run();
+
+		expect(receivedFacts).toEqual({ testFacts: ['a'] });
+		expect(findings).toHaveLength(1);
+		expect(findings[0]?.message).toBe('finding: a');
+	});
+
+	test('enricher with optionalNeedFacts receives both needFacts and classifier fact when produced', async () => {
+		let receivedFacts: Record<string, unknown> | undefined;
+		const classifier: Classifier<'testFacts', 'otherFacts'> = {
+			id: 'test-classifier',
+			needFacts: ['testFacts'] as const,
+			provideFacts: ['otherFacts'] as const,
+			classify: async (facts) => ({
+				facts: { otherFacts: (facts?.testFacts ?? []).map((value) => `classified:${value}`) },
+			}),
+		};
+		const enricher: Enricher<'testFacts', 'enrichedFacts', 'otherFacts'> = {
+			id: 'optional-enricher',
+			needFacts: ['testFacts'] as const,
+			optionalNeedFacts: ['otherFacts'] as const,
+			provideFacts: ['enrichedFacts'] as const,
+			enrich: async (facts) => {
+				receivedFacts = facts;
+				return { facts: { enrichedFacts: facts?.otherFacts ?? facts?.testFacts ?? [] } };
+			},
+		};
+
+		const { findings } = await new Kernel()
+			.registerCollector(makeCollector(['a']))
+			.registerClassifier(classifier)
+			.registerEnricher(enricher)
+			.registerRule(makeRuleConsumingEnriched())
+			.run();
+
+		expect(receivedFacts).toEqual({ testFacts: ['a'], otherFacts: ['classified:a'] });
+		expect(findings).toHaveLength(1);
+		expect(findings[0]?.message).toBe('finding: classified:a');
+		expect(findings[0]?.requiresVerification).toBe(true);
 	});
 });
 

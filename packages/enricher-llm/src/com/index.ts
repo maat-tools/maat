@@ -77,7 +77,7 @@ export class CoMEnricherLLM
 			functionSignatures: FunctionSignature[];
 		},
 		options?: EnricherOptions,
-	): Promise<{ facts: { comCandidates: CoMCandidate[] }; usedTokens?: number; cost?: number }> {
+	): Promise<{ facts: { comCandidates: CoMCandidate[] }; usedTokens?: number }> {
 		const heterogeneousCandidates = functionSignatures.filter((sig) => sig.output.heterogeneous);
 		if (heterogeneousCandidates.length === 0) {
 			return { facts: { comCandidates: [] } };
@@ -87,7 +87,7 @@ export class CoMEnricherLLM
 			(sig) => new Set(sig.output.returnSites.map((site) => site.value)).size !== sig.output.returnSites.length,
 		);
 
-		const { items, usedTokens, cost } = await this.batchedInteract<FunctionSignature, CoMAssessment>({
+		const { items, usedTokens } = await this.batchedInteract<FunctionSignature, CoMAssessment>({
 			items: duplicateReturnValueCandidates,
 			instructions: COM_INSTRUCTIONS,
 			responseSchema: COM_BATCH_RESPONSE_SCHEMA,
@@ -102,7 +102,7 @@ export class CoMEnricherLLM
 				reason: result.reason,
 			}));
 
-		return { facts: { comCandidates }, usedTokens, cost };
+		return { facts: { comCandidates }, usedTokens };
 	}
 
 	protected serializeItem(sig: FunctionSignature): string {

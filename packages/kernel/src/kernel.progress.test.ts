@@ -49,19 +49,18 @@ describe('Kernel.run progress events', () => {
 		expect(dones).toHaveLength(1);
 		expect((starts[0] as { enricherId: string }).enricherId).toBe('test-enricher');
 		expect((dones[0] as { enricherId: string }).enricherId).toBe('test-enricher');
-		expect((dones[0] as { enriched: { usedTokens?: number; cost?: number } }).enriched).toEqual({
+		expect((dones[0] as { enriched: { usedTokens?: number } }).enriched).toEqual({
 			usedTokens: undefined,
-			cost: undefined,
 		});
 	});
 
-	test('enricher:done reports usedTokens and cost', async () => {
+	test('enricher:done reports usedTokens', async () => {
 		const events: unknown[] = [];
 		const enricher: Enricher<'testFacts', 'enrichedFacts'> = {
-			id: 'costly-enricher',
+			id: 'token-enricher',
 			needFacts: ['testFacts'] as const,
 			provideFacts: ['enrichedFacts'] as const,
-			enrich: async () => ({ facts: { enrichedFacts: [] }, usedTokens: 42, cost: 1.5 }),
+			enrich: async () => ({ facts: { enrichedFacts: [] }, usedTokens: 42 }),
 		};
 
 		await new Kernel()
@@ -74,13 +73,12 @@ describe('Kernel.run progress events', () => {
 
 		const done = events.find((e) => (e as { type: string }).type === 'enricher:done');
 		expect(done).toBeDefined();
-		expect((done as { enriched: { usedTokens?: number; cost?: number } }).enriched).toEqual({
+		expect((done as { enriched: { usedTokens?: number } }).enriched).toEqual({
 			usedTokens: 42,
-			cost: 1.5,
 		});
 	});
 
-	test('skipped enricher emits done with zero tokens and cost', async () => {
+	test('skipped enricher emits done with zero tokens', async () => {
 		const events: unknown[] = [];
 		const skippedEnricher: Enricher<'otherFacts', 'enrichedFacts'> = {
 			id: 'skipped-enricher',
@@ -99,16 +97,16 @@ describe('Kernel.run progress events', () => {
 
 		const done = events.find((e) => (e as { type: string }).type === 'enricher:done');
 		expect(done).toBeDefined();
-		expect((done as { enriched: { usedTokens?: number; cost?: number } }).enriched).toEqual({ usedTokens: 0, cost: 0 });
+		expect((done as { enriched: { usedTokens?: number } }).enriched).toEqual({ usedTokens: 0 });
 	});
 
-	test('empty-needFacts enricher emits done with returned tokens and cost', async () => {
+	test('empty-needFacts enricher emits done with returned tokens', async () => {
 		const events: unknown[] = [];
 		const enricher: Enricher<never, 'enrichedFacts'> = {
 			id: 'standalone-enricher',
 			needFacts: [] as const,
 			provideFacts: ['enrichedFacts'] as const,
-			enrich: async () => ({ facts: { enrichedFacts: [] }, usedTokens: 7, cost: 0.25 }),
+			enrich: async () => ({ facts: { enrichedFacts: [] }, usedTokens: 7 }),
 		};
 
 		await new Kernel()
@@ -121,9 +119,8 @@ describe('Kernel.run progress events', () => {
 
 		const done = events.find((e) => (e as { type: string }).type === 'enricher:done');
 		expect(done).toBeDefined();
-		expect((done as { enriched: { usedTokens?: number; cost?: number } }).enriched).toEqual({
+		expect((done as { enriched: { usedTokens?: number } }).enriched).toEqual({
 			usedTokens: 7,
-			cost: 0.25,
 		});
 	});
 });

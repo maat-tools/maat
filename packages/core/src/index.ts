@@ -1,5 +1,9 @@
 import {
+	type AnyClassifier,
 	type AnyCollector,
+	type AnyEnricher,
+	type BrandedRuleBundle,
+	type ClassifierRegistry,
 	type CollectorRegistry,
 	type EnricherRegistry,
 	type FindingDetectionPayload,
@@ -25,9 +29,11 @@ type RuleConfigTuples<R> = { [K in keyof R]: OptionalConfigTuple<R, K> }[keyof R
 
 export type CollectorEntry = keyof CollectorRegistry | RegistryTuples<CollectorRegistry> | AnyCollector;
 
-export type RuleEntry = keyof RuleRegistry | RuleConfigTuples<RuleRegistry> | Rule;
+export type RuleEntry = keyof RuleRegistry | RuleConfigTuples<RuleRegistry> | Rule | BrandedRuleBundle;
 
-export type EnricherEntry = keyof EnricherRegistry | RegistryTuples<EnricherRegistry>;
+export type ClassifierEntry = keyof ClassifierRegistry | RegistryTuples<ClassifierRegistry> | AnyClassifier;
+
+export type EnricherEntry = keyof EnricherRegistry | RegistryTuples<EnricherRegistry> | AnyEnricher;
 
 export type InsightEntry = (string & {}) | [string & {}, Record<string, unknown>] | Insight;
 
@@ -36,6 +42,7 @@ export type LedgerEntry = keyof LedgerStorageRegistry | RegistryTuples<LedgerSto
 export type MaatConfig = {
 	check?: { strict: boolean };
 	collectors: CollectorEntry[];
+	classifiers?: ClassifierEntry[];
 	enrichers?: EnricherEntry[];
 	rules: RuleEntry[];
 	insights?: InsightEntry[];

@@ -15,3 +15,6 @@ export interface InsightRegistry {}
 
 // biome-ignore lint/suspicious/noEmptyInterface: intentionally empty for declaration merging
 export interface EnricherRegistry {}
+
+// biome-ignore lint/suspicious/noEmptyInterface: intentionally empty for declaration merging
+export interface ClassifierRegistry {}

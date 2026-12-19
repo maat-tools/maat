@@ -6,7 +6,8 @@ export type EnricherFactory<
 	TConfig,
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
 	TProduces extends keyof FactRegistry = keyof FactRegistry,
-> = (config: TConfig) => Enricher<TNeeds, TProduces>;
+	TOptionalNeeds extends keyof FactRegistry = never,
+> = (config: TConfig) => Enricher<TNeeds, TProduces, TOptionalNeeds>;
 
 export type EnricherOptions = {
 	useCache?: boolean;
@@ -14,21 +15,35 @@ export type EnricherOptions = {
 export interface Enricher<
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
 	TProduces extends keyof FactRegistry = keyof FactRegistry,
+	TOptionalNeeds extends keyof FactRegistry = never,
 > {
 	readonly id: string;
 	readonly needFacts: readonly TNeeds[];
+	readonly optionalNeedFacts?: readonly TOptionalNeeds[];
 	readonly provideFacts: readonly TProduces[];
 	enrich(
-		facts?: { [K in TNeeds]: FactRegistry[K] },
+		facts?: { [K in TNeeds]: FactRegistry[K] } & { [K in TOptionalNeeds]?: FactRegistry[K] },
 		options?: EnricherOptions,
-	): Promise<{ facts: { [K in TProduces]: FactRegistry[K] }; usedTokens?: number; cost?: number }>;
+	): Promise<{ facts: { [K in TProduces]: FactRegistry[K] }; usedTokens?: number }>;
 }
+
+export type AnyEnricher = {
+	readonly id: string;
+	readonly needFacts: readonly (keyof FactRegistry)[];
+	readonly optionalNeedFacts?: readonly (keyof FactRegistry)[];
+	readonly provideFacts: readonly (keyof FactRegistry)[];
+	enrich(
+		facts?: Partial<FactRegistry>,
+		options?: EnricherOptions,
+	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
+};
 
 export type BrandedEnricherFactory<
 	TConfig,
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
 	TProduces extends keyof FactRegistry = keyof FactRegistry,
-> = EnricherFactory<TConfig, TNeeds, TProduces> & {
+	TOptionalNeeds extends keyof FactRegistry = never,
+> = EnricherFactory<TConfig, TNeeds, TProduces, TOptionalNeeds> & {
 	readonly [ENRICHER_FACTORY_BRAND]: true;
 };
 
@@ -36,7 +51,10 @@ export function defineEnricher<
 	TConfig,
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
 	TProduces extends keyof FactRegistry = keyof FactRegistry,
->(factory: EnricherFactory<TConfig, TNeeds, TProduces>): BrandedEnricherFactory<TConfig, TNeeds, TProduces> {
+	TOptionalNeeds extends keyof FactRegistry = never,
+>(
+	factory: EnricherFactory<TConfig, TNeeds, TProduces, TOptionalNeeds>,
+): BrandedEnricherFactory<TConfig, TNeeds, TProduces, TOptionalNeeds> {
 	return Object.assign(factory, { [ENRICHER_FACTORY_BRAND]: true as const });
 }
 
@@ -46,7 +64,7 @@ export function isEnricherFactory(
 	return typeof fn === 'function' && (fn as unknown as Record<symbol, unknown>)[ENRICHER_FACTORY_BRAND] === true;
 }
 
-export function isEnricher(obj: unknown): obj is Enricher<keyof FactRegistry, keyof FactRegistry> {
+export function isEnricher(obj: unknown): obj is AnyEnricher {
 	return (
 		typeof obj === 'object' &&
 		obj !== null &&

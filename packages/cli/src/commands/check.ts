@@ -62,7 +62,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 		}
 
 		const spinner = options.silent ? null : createSpinner();
-		const totalLLMCosts = { usedTokens: 0, cost: 0, hasUsedLLM: false };
+		const totalLLMUsage = { usedTokens: 0, hasUsedLLM: false };
 		const { findings: findingsFromTheCurrentRun, warnings: warningsFromTheCurrentRun } = await this.kernel
 			.run({
 				useCache: !options.noCache,
@@ -75,12 +75,8 @@ export class Check extends MaatCommandBase implements MaatCommand {
 					}
 					if (event.type === 'enricher:done') {
 						if (event.enriched.usedTokens) {
-							totalLLMCosts.hasUsedLLM = true;
-							totalLLMCosts.usedTokens += event.enriched.usedTokens;
-						}
-						if (event.enriched.cost) {
-							totalLLMCosts.hasUsedLLM = true;
-							totalLLMCosts.cost += event.enriched.cost;
+							totalLLMUsage.hasUsedLLM = true;
+							totalLLMUsage.usedTokens += event.enriched.usedTokens;
 						}
 					}
 				},
@@ -89,7 +85,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 
 		const actionableFindingsFromTheCurrentRun = findingsFromTheCurrentRun.filter((f) => !f.requiresVerification);
 		if (!this.isLedgerProvided()) {
-			this.printLLMSummaryIfNecessary(totalLLMCosts);
+			this.printLLMSummaryIfNecessary(totalLLMUsage);
 			this.presenter.findings(findingsFromTheCurrentRun, (id) => this.kernel.getRuleById(id));
 			warningsFromTheCurrentRun?.forEach((warning) => {
 				this.presenter.warn(`${warning}\n`);
@@ -131,7 +127,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 		warningsFromTheCurrentRun?.forEach((warning) => {
 			this.presenter.warn(`${warning}\n`);
 		});
-		this.printLLMSummaryIfNecessary(totalLLMCosts);
+		this.printLLMSummaryIfNecessary(totalLLMUsage);
 		this.evaluateExitConditions(visibleFindings, reconciliation, actionableFindingsFromTheCurrentRun);
 	}
 
@@ -230,19 +226,9 @@ export class Check extends MaatCommandBase implements MaatCommand {
 		};
 	}
 
-	private printLLMSummaryIfNecessary({
-		usedTokens,
-		cost,
-		hasUsedLLM,
-	}: {
-		usedTokens: number;
-		cost: number;
-		hasUsedLLM: boolean;
-	}): void {
+	private printLLMSummaryIfNecessary({ usedTokens, hasUsedLLM }: { usedTokens: number; hasUsedLLM: boolean }): void {
 		if (hasUsedLLM) {
-			this.presenter.info(
-				`\nLLM costs: $${cost === 0 ? '0.000000' : cost.toFixed(6)} (${usedTokens === 0 ? '0' : usedTokens.toLocaleString()} tokens)\n`,
-			);
+			this.presenter.info(`\nLLM usage: ${usedTokens === 0 ? '0' : usedTokens.toLocaleString()} tokens\n`);
 		}
 	}
 

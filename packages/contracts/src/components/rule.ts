@@ -1,9 +1,12 @@
 import type { FactRegistry } from '../registry';
+import type { AnyClassifier } from './classifier';
+import type { AnyEnricher } from './enricher';
 import type { Artifact, FindingSeverity } from './types';
 
 export const RULE_FACTORY_BRAND = Symbol.for('maat.RuleFactory');
 export const RULE_SET_BRAND = Symbol.for('maat.RuleSet');
 export const RULE_BUILDER_BRAND = Symbol.for('maat.RuleBuilder');
+export const RULE_BUNDLE_BRAND = Symbol.for('maat.RuleBundle');
 
 export type RuleOutput = {
 	ruleId: string;
@@ -86,4 +89,25 @@ export function isRule(obj: unknown): obj is Rule {
 
 export function isRuleBuilder(obj: unknown): obj is RuleBuilder {
 	return typeof obj === 'object' && obj !== null && typeof (obj as RuleBuilder).build === 'function';
+}
+
+export type RuleBundle = {
+	readonly rule: Rule;
+	readonly enricher?: AnyEnricher;
+	readonly classifier?: AnyClassifier;
+};
+
+export type BrandedRuleBundle = RuleBundle & {
+	readonly [RULE_BUNDLE_BRAND]: true;
+};
+
+export function defineRuleBundle(bundle: RuleBundle): BrandedRuleBundle {
+	return {
+		...bundle,
+		[RULE_BUNDLE_BRAND]: true as const,
+	};
+}
+
+export function isRuleBundle(obj: unknown): obj is BrandedRuleBundle {
+	return typeof obj === 'object' && obj !== null && RULE_BUNDLE_BRAND in obj && obj[RULE_BUNDLE_BRAND] === true;
 }

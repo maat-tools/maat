@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { FindingStatus } from '@maat-tools/contracts';
-import { LedgerHarness } from '@maat-tools/testing';
-import { FilePathLedgerBackend } from './index';
+import { mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FindingStatus, type LedgerEvent } from '@maat-tools/contracts';
+import { FilePathLedgerStorage } from './index';
 
-const OBSERVED = {
+const OBSERVED: LedgerEvent = {
+	entryId: 'entry-1',
+	runId: 'run-1',
 	type: FindingStatus.OBSERVED,
 	timestamp: new Date().toISOString(),
 	fingerprint: 'fp1',
@@ -11,32 +15,11 @@ const OBSERVED = {
 	instanceId: 'rule@v1',
 	message: 'test finding',
 	artifacts: [],
-} as const;
+};
 
-const OBSERVED_2 = {
-	type: FindingStatus.OBSERVED,
-	timestamp: new Date().toISOString(),
-	fingerprint: 'fp2',
-	ruleId: 'rule@v1',
-	instanceId: 'rule@v1',
-	message: 'second finding',
-	artifacts: [],
-} as const;
-
-const BASELINE_EXPIRES = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-
-const BASELINED = {
-	type: FindingStatus.BASELINED,
-	timestamp: new Date().toISOString(),
-	fingerprint: 'fp1',
-	ruleId: 'rule@v1',
-	instanceId: 'rule@v1',
-	message: 'test finding',
-	artifacts: [],
-	expiresAt: BASELINE_EXPIRES,
-} as const;
-
-const RESOLVED = {
+const RESOLVED: LedgerEvent = {
+	entryId: 'entry-2',
+	runId: 'run-1',
 	type: FindingStatus.RESOLVED,
 	timestamp: new Date().toISOString(),
 	fingerprint: 'fp1',
@@ -44,152 +27,55 @@ const RESOLVED = {
 	instanceId: 'rule@v1',
 	message: 'test finding',
 	artifacts: [],
-} as const;
+};
 
-const harness = new LedgerHarness();
+let dir = '';
+let path = '';
+let storage: FilePathLedgerStorage;
 
-beforeEach(() => harness.setup());
-afterEach(() => harness.teardown());
+beforeEach(async () => {
+	dir = join(tmpdir(), `maat-file-ledger-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+	await mkdir(dir, { recursive: true });
+	path = join(dir, 'ledger.ndjson');
+	storage = new FilePathLedgerStorage({ path });
+});
+
+afterEach(async () => {
+	await rm(dir, { recursive: true, force: true });
+});
 
 describe('construction', () => {
 	test('throws when path does not end with .ndjson', () => {
-		expect(() => new FilePathLedgerBackend({ path: '/tmp/ledger.json' })).toThrow('path must end with ".ndjson"');
-		expect(() => new FilePathLedgerBackend({ path: '/tmp/ledger' })).toThrow('path must end with ".ndjson"');
+		expect(() => new FilePathLedgerStorage({ path: '/tmp/ledger.json' })).toThrow('path must end with ".ndjson"');
+		expect(() => new FilePathLedgerStorage({ path: '/tmp/ledger' })).toThrow('path must end with ".ndjson"');
 	});
 });
 
-describe('not-initialized guards', () => {
-	function uninit() {
-		return new FilePathLedgerBackend({ path: harness.path });
-	}
-
-	test('append throws', async () => {
-		await expect(uninit().append(OBSERVED)).rejects.toThrow('not initialized');
+describe('readAll and append', () => {
+	test('returns empty array when file does not exist', async () => {
+		expect(await storage.readAll()).toEqual([]);
 	});
 
-	test('getFindingByFingerprint throws', async () => {
-		await expect(uninit().getFindingByFingerprint('fp1')).rejects.toThrow('not initialized');
+	test('appends and reads back a single event', async () => {
+		await storage.append(OBSERVED);
+		expect(await storage.readAll()).toEqual([OBSERVED]);
 	});
 
-	test('getNotBaselinedFindings throws', async () => {
-		await expect(uninit().getNotBaselinedFindingsState()).rejects.toThrow('not initialized');
-	});
+	test('appendMany writes multiple events in order and ignores empty array', async () => {
+		await storage.appendMany([]);
+		expect(await storage.readAll()).toEqual([]);
 
-	test('getAllFindings throws', async () => {
-		await expect(uninit().getAllFindingsState()).rejects.toThrow('not initialized');
-	});
-});
-
-describe('lifecycle', () => {
-	test('fresh ledger has no findings', async () => {
-		expect(await harness.backend.getAllFindingsState()).toEqual([]);
-	});
-
-	test('initialize twice throws', async () => {
-		await expect(harness.backend.initialize()).rejects.toThrow('already initialized');
-	});
-});
-
-describe('append reflects immediately', () => {
-	test('finding is visible via getFindingByFingerprint right after append', async () => {
-		await harness.backend.append(OBSERVED);
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record).not.toBeNull();
-		expect(record?.ruleId).toBe('rule@v1');
-		expect(record?.message).toBe('test finding');
-		expect(record?.type).toBe(FindingStatus.OBSERVED);
-	});
-
-	test('second event on the same fingerprint is reflected without re-initialize', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append(BASELINED);
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record?.type).toBe(FindingStatus.BASELINED);
-		expect(record?.type === FindingStatus.BASELINED && record.expiresAt).toBe(BASELINE_EXPIRES);
-	});
-
-	test('append generates and persists entryId automatically', async () => {
-		await harness.backend.append(OBSERVED);
-		const line = (await Bun.file(harness.path).text()).trim();
-		const event = JSON.parse(line) as { entryId: string };
-		expect(typeof event.entryId).toBe('string');
-		expect(event.entryId.length).toBeGreaterThan(0);
-	});
-});
-
-describe('finding states', () => {
-	test('observed finding has correct fields', async () => {
-		await harness.backend.append(OBSERVED);
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record?.type).toBe(FindingStatus.OBSERVED);
-		expect(record?.artifacts).toEqual([]);
-	});
-
-	test('baselined finding is the latest event with expiry', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append(BASELINED);
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record?.type).toBe(FindingStatus.BASELINED);
-		expect(record?.type === FindingStatus.BASELINED && record.expiresAt).toBe(BASELINE_EXPIRES);
-	});
-
-	test('resolved finding reflects state', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append(RESOLVED);
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record?.type).toBe(FindingStatus.RESOLVED);
-	});
-
-	test('getNotBaselinedFindings excludes baselined findings', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append(OBSERVED_2);
-		await harness.backend.append(BASELINED);
-		const results = await harness.backend.getNotBaselinedFindingsState();
-		expect(results).toHaveLength(1);
-		expect(results[0]?.fingerprint).toBe('fp2');
-	});
-
-	test('re-observing a finding under a non-expired baseline is rejected', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append(BASELINED);
-		await expect(harness.backend.append(OBSERVED)).rejects.toThrow('invalid transition');
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record?.type).toBe(FindingStatus.BASELINED);
-	});
-
-	test('re-observing a finding after the baseline expired is allowed', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append({
-			...BASELINED,
-			expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-		});
-		await harness.backend.append(OBSERVED);
-		const record = await harness.backend.getFindingByFingerprint('fp1');
-		expect(record?.type).toBe(FindingStatus.OBSERVED);
-	});
-
-	test('getNotBaselinedFindings includes expired baselines', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append({
-			...BASELINED,
-			expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-		});
-		const results = await harness.backend.getNotBaselinedFindingsState();
-		expect(results).toHaveLength(1);
-		expect(results[0]?.fingerprint).toBe('fp1');
+		await storage.appendMany([OBSERVED, RESOLVED]);
+		expect(await storage.readAll()).toEqual([OBSERVED, RESOLVED]);
 	});
 });
 
 describe('NDJSON round-trip', () => {
-	test('new backend instance reads state written by another instance', async () => {
-		await harness.backend.append(OBSERVED);
-		await harness.backend.append(RESOLVED);
+	test('new storage instance reads events written by another instance', async () => {
+		await storage.append(OBSERVED);
+		await storage.append(RESOLVED);
 
-		const fresh = new FilePathLedgerBackend({ path: harness.path });
-		await fresh.initialize();
-
-		const findings = await fresh.getAllFindingsState();
-		expect(findings).toHaveLength(1);
-		expect(findings[0]?.type).toBe(FindingStatus.RESOLVED);
+		const fresh = new FilePathLedgerStorage({ path });
+		expect(await fresh.readAll()).toEqual([OBSERVED, RESOLVED]);
 	});
 });

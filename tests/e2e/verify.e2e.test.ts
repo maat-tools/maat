@@ -38,7 +38,7 @@ async function lastEventForFingerprint(ledgerPath: string, fingerprint: string):
 
 async function scenarioRevoked(ledger: LedgerHarness, finding: RuleOutput): Promise<string> {
 	const fingerprint = await scenarioCandidate(ledger, finding);
-	await ledger.backend.append({
+	await ledger.ledger.append({
 		type: FindingStatus.REVOKED,
 		timestamp: new Date().toISOString(),
 		fingerprint,

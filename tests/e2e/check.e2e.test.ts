@@ -246,7 +246,7 @@ describe('maat check — ledger state transitions', () => {
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 			const fingerprint = generateFingerprint('phantom-rule', { id: 'phantom' });
-			await ledger.backend.append({
+			await ledger.ledger.append({
 				type: FindingStatus.OBSERVED,
 				timestamp: new Date().toISOString(),
 				fingerprint,
@@ -293,7 +293,7 @@ describe('maat check — ledger state transitions', () => {
 			const observed = await getObservedEvent(ledger.path, fingerprint);
 
 			runCli(['resolve', '--fingerprint', fingerprint], { config: SAMPLE_CONFIG, env });
-			await ledger.backend.append({
+			await ledger.ledger.append({
 				type: FindingStatus.RESOLVED,
 				timestamp: new Date().toISOString(),
 				fingerprint,
@@ -398,7 +398,7 @@ describe('maat check — ledger state transitions', () => {
 			const fingerprint = generateFingerprint('phantom-rule', { id: 'phantom-baselined' });
 			const message = 'phantom baselined finding';
 			const expiresAt = new Date(Date.now() - 1000).toISOString();
-			await ledger.backend.append({
+			await ledger.ledger.append({
 				type: FindingStatus.BASELINED,
 				timestamp: new Date().toISOString(),
 				fingerprint,
@@ -463,7 +463,7 @@ describe('maat check — ledger state transitions', () => {
 			const fingerprint = extractFingerprint(check1.stdout);
 
 			const observed = await getObservedEvent(ledger.path, fingerprint);
-			await ledger.backend.append({
+			await ledger.ledger.append({
 				type: FindingStatus.REVOKED,
 				timestamp: new Date().toISOString(),
 				fingerprint,
@@ -504,7 +504,7 @@ describe('maat check — ledger state transitions', () => {
 		async () => {
 			const env = { MAAT_TEST_LEDGER: ledger.path };
 			const fingerprint = generateFingerprint('phantom-rule', { id: 'phantom-active-baseline' });
-			await ledger.backend.append({
+			await ledger.ledger.append({
 				type: FindingStatus.BASELINED,
 				timestamp: new Date().toISOString(),
 				fingerprint,

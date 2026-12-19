@@ -7,13 +7,13 @@ import {
 	isInsight,
 	isInsightFactory,
 	isInsightSet,
-	isLedgerBackendFactory,
+	isLedgerStorage,
+	isLedgerStorageFactory,
 	isRule,
 	isRuleFactory,
 	isRuleSet,
-	type LedgerBackend,
 } from '@maat-tools/contracts';
-import type { MaatConfig } from '@maat-tools/core';
+import { Ledger, type MaatConfig } from '@maat-tools/core';
 import { Kernel } from '@maat-tools/kernel';
 import { getFileURL, requireFile, resolveModule, StdoutPresenter } from '@maat-tools/utils';
 import { Command } from 'commander';
@@ -34,6 +34,17 @@ function resolveEntry(entry: PluginEntry): [string, Record<string, unknown>] {
 	return typeof entry === 'string' ? [entry, {}] : entry;
 }
 
+function isPluginEntry(entry: unknown): entry is PluginEntry {
+	return (
+		typeof entry === 'string' ||
+		(Array.isArray(entry) &&
+			entry.length === 2 &&
+			typeof entry[0] === 'string' &&
+			typeof entry[1] === 'object' &&
+			entry[1] !== null)
+	);
+}
+
 function isHelpOrVersionRequest(argv: string[]): boolean {
 	return argv.includes('--help') || argv.includes('-h') || argv.includes('--version') || argv.includes('-V');
 }
@@ -43,7 +54,7 @@ const defaultStrictness = { strict: true };
 class MaatCLI {
 	private program: Command = new Command();
 	private kernel: Kernel = new Kernel();
-	private ledger: LedgerBackend | null = null;
+	private ledger: Ledger | null = null;
 	private insights: Insight[] = [];
 	private presenter: StdoutPresenter = new StdoutPresenter();
 	private configFilePath = '';
@@ -288,17 +299,36 @@ class MaatCLI {
 			return;
 		}
 
-		const [backendId, options] = resolveEntry(maatConfig.ledger as unknown as PluginEntry);
-		const factory = (await import(this.resolvePlugin(backendId))).default;
+		if (isLedgerStorage(maatConfig.ledger)) {
+			this.ledger = new Ledger(maatConfig.ledger);
+			await this.ledger.initialize();
+			return;
+		}
 
-		if (!isLedgerBackendFactory(factory)) {
+		if (!isPluginEntry(maatConfig.ledger)) {
+			throw new Error('Invalid ledger configuration entry. Provide a LedgerStorage instance or a plugin identifier.');
+		}
+
+		const [storageId, options] = resolveEntry(maatConfig.ledger);
+		const factory = (await import(this.resolvePlugin(storageId))).default;
+
+		if (!isLedgerStorageFactory(factory)) {
 			throw new Error(
-				`Ledger backend "${backendId}" default export is not a valid LedgerBackendFactory. ` +
-					`Use defineLedgerBackend() from @maat-tools/contracts to define it.`,
+				`Ledger storage "${storageId}" default export is not a valid LedgerStorageFactory. ` +
+					`Use defineLedgerStorage() from @maat-tools/contracts to define it.`,
 			);
 		}
 
-		this.ledger = factory(options);
+		const storage = factory(options);
+
+		if (!isLedgerStorage(storage)) {
+			throw new Error(
+				`Ledger storage "${storageId}" factory did not return a valid LedgerStorage. ` +
+					`Ensure the returned object has readAll(), append(), and appendMany().`,
+			);
+		}
+
+		this.ledger = new Ledger(storage);
 		await this.ledger.initialize();
 	}
 }

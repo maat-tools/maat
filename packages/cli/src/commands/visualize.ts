@@ -1,4 +1,4 @@
-import { type Finding, type FindingEvent, FindingStatus } from '@maat-tools/contracts';
+import { type Finding, type FindingState, FindingStatus } from '@maat-tools/contracts';
 import type { MaatCommand } from '.';
 import { MaatCommandBase } from './base';
 
@@ -12,7 +12,7 @@ type Group = 'resolved' | 'observed' | 'baselined' | 'candidate' | 'revoked';
 
 const DEFAULT_GROUP_ORDER: Group[] = ['observed', 'baselined', 'resolved', 'candidate', 'revoked'];
 
-function classify(record: FindingEvent): Group {
+function classify(record: FindingState): Group {
 	if (record.type === FindingStatus.RESOLVED) {
 		return 'resolved';
 	}
@@ -29,7 +29,7 @@ function classify(record: FindingEvent): Group {
 	return 'observed';
 }
 
-function toFinding(record: FindingEvent): Finding {
+function toFinding(record: FindingState): Finding {
 	return {
 		ruleId: record.ruleId,
 		instanceId: record.instanceId,
@@ -72,7 +72,7 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 			? new Set(filter.split(',').map((s) => s.trim() as Group))
 			: new Set(DEFAULT_GROUP_ORDER);
 
-		const groupedFindings = new Map<Group, FindingEvent[]>();
+		const groupedFindings = new Map<Group, FindingState[]>();
 		for (const finding of allFindingsState) {
 			const group = classify(finding);
 			if (!activeGroups.has(group)) {

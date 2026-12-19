@@ -1,4 +1,4 @@
-import { type Finding, type FindingEvent, FindingStatus } from '@maat-tools/contracts';
+import { type Finding, type FindingState, FindingStatus } from '@maat-tools/contracts';
 import type { KernelProgressEvent } from '@maat-tools/kernel';
 import { createSpinner } from '../spinner';
 import type { MaatCommand } from '.';
@@ -145,7 +145,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 	}
 
 	private async reconcileCurrentRunWithLedgerState(
-		findingsFromLedger: FindingEvent[],
+		findingsFromLedger: FindingState[],
 		findingsFromTheCurrentRun: Finding[],
 	): Promise<LedgerReconciliation> {
 		const baselinedFingerprints = new Set<string>();
@@ -165,7 +165,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 
 		for (const record of findingsFromLedger) {
 			const currentFinding = findingsFromTheCurrentRunByFingerprint.get(record.fingerprint);
-			if (record.type === FindingStatus.BASELINED) {
+			if (record.type === FindingStatus.BASELINED && record.expiresAt !== undefined) {
 				const expired = new Date(record.expiresAt).getTime() <= now;
 				const hasGone = !currentFinding;
 				if (expired) {
@@ -247,7 +247,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 	}
 
 	private async syncLedgerEvents(
-		allFindingsFromLedger: FindingEvent[],
+		allFindingsFromLedger: FindingState[],
 		findingsFromTheCurrentRun: Finding[],
 		reconciliation: LedgerReconciliation,
 	): Promise<void> {
@@ -271,10 +271,6 @@ export class Check extends MaatCommandBase implements MaatCommand {
 					type: FindingStatus.RESOLVED,
 					timestamp,
 					fingerprint: finding.fingerprint,
-					ruleId: finding.ruleId,
-					instanceId: finding.instanceId,
-					message: finding.message,
-					artifacts: finding.artifacts,
 				});
 			}
 		}
@@ -312,6 +308,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 					instanceId: finding.instanceId,
 					message: finding.message,
 					artifacts: finding.artifacts,
+					requiresVerification: false,
 					...(finding.codeHash !== undefined ? { codeHash: finding.codeHash } : {}),
 				});
 			}

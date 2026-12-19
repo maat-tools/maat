@@ -12,48 +12,61 @@ export const FindingStatus = {
 
 export type FindingStatus = (typeof FindingStatus)[keyof typeof FindingStatus];
 
-type LedgerEntryBase = {
+export type LedgerEntryBase = {
 	readonly entryId: string;
 	readonly runId: string;
 	readonly timestamp: string;
+	readonly fingerprint: string;
 };
 
 type WithoutEntryId<T> = T extends unknown ? Omit<T, 'entryId' | 'runId'> : never;
 
-type FindingEventBase = LedgerEntryBase & {
-	readonly fingerprint: string;
+export type FindingDetectionPayload = {
 	readonly ruleId: string;
 	readonly instanceId: string;
 	readonly message: string;
 	readonly artifacts: readonly Artifact[];
-};
-
-export type FindingObservedEvent = FindingEventBase & {
-	readonly type: typeof FindingStatus.OBSERVED;
-	readonly reason?: string;
+	readonly requiresVerification: boolean;
 	readonly codeHash?: string;
 };
 
-export type FindingBaselinedEvent = FindingEventBase & {
+export type FindingObservedEvent =
+	| (LedgerEntryBase &
+			FindingDetectionPayload & {
+				readonly type: typeof FindingStatus.OBSERVED;
+				readonly reason?: string;
+			})
+	| (LedgerEntryBase & {
+			readonly type: typeof FindingStatus.OBSERVED;
+			readonly reason?: string;
+	  });
+
+export type FindingBaselinedEvent = LedgerEntryBase & {
 	readonly type: typeof FindingStatus.BASELINED;
 	readonly expiresAt: string;
+	readonly reason?: string;
 };
 
-export type FindingResolvedEvent = FindingEventBase & {
+export type FindingResolvedEvent = LedgerEntryBase & {
 	readonly type: typeof FindingStatus.RESOLVED;
 	readonly reason?: string;
 };
 
-export type FindingCandidateEvent = FindingEventBase & {
-	readonly type: typeof FindingStatus.CANDIDATE;
-	readonly requiresVerification: true;
-	readonly reason?: string;
-	readonly codeHash?: string;
-};
+export type FindingCandidateEvent =
+	| (LedgerEntryBase &
+			FindingDetectionPayload & {
+				readonly type: typeof FindingStatus.CANDIDATE;
+				readonly requiresVerification: true;
+				readonly reason?: string;
+			})
+	| (LedgerEntryBase & {
+			readonly type: typeof FindingStatus.CANDIDATE;
+			readonly reason?: string;
+	  });
 
-export type FindingRevokedEvent = FindingEventBase & {
+export type FindingRevokedEvent = LedgerEntryBase & {
 	readonly type: typeof FindingStatus.REVOKED;
-	readonly reason?: string;
+	readonly reason: string;
 };
 
 export type FindingEvent =
@@ -66,6 +79,13 @@ export type FindingEvent =
 export type LedgerEvent = FindingEvent;
 
 export type LedgerEventInput = WithoutEntryId<LedgerEvent>;
+
+export type FindingState = LedgerEntryBase &
+	FindingDetectionPayload & {
+		readonly type: FindingStatus;
+		readonly reason?: string;
+		readonly expiresAt?: string;
+	};
 
 export interface LedgerStorage {
 	initialize?(): Promise<void>;

@@ -15,6 +15,7 @@ class InMemoryLedgerStorage implements LedgerStorage {
 	public appendCalls = 0;
 	public appendManyCalls = 0;
 	public initializeCalls = 0;
+	public readAllCalls = 0;
 
 	public initialize?: () => Promise<void>;
 
@@ -28,6 +29,7 @@ class InMemoryLedgerStorage implements LedgerStorage {
 	}
 
 	public async readAll(): Promise<LedgerEvent[]> {
+		this.readAllCalls += 1;
 		return [...this.events];
 	}
 
@@ -140,6 +142,7 @@ describe('Ledger', () => {
 		await expect(ledger.append(OBSERVED)).rejects.toThrow('not initialized');
 		await expect(ledger.appendMany([OBSERVED])).rejects.toThrow('not initialized');
 		await expect(ledger.getAllFindingsState()).rejects.toThrow('not initialized');
+		await expect(ledger.getAllEvents()).rejects.toThrow('not initialized');
 		await expect(ledger.getFindingByFingerprint('fp1')).rejects.toThrow('not initialized');
 		await expect(ledger.getNotBaselinedFindingsState()).rejects.toThrow('not initialized');
 
@@ -309,5 +312,20 @@ describe('Ledger', () => {
 		};
 		const brokenLedger = new Ledger(new InMemoryLedgerStorage([orphanEvent]));
 		await expect(brokenLedger.initialize()).rejects.toThrow('without a prior detection event');
+	});
+
+	test('getAllEvents reads all raw events on demand from storage', async () => {
+		const storage = new InMemoryLedgerStorage();
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+		expect(storage.readAllCalls).toBe(1);
+
+		await ledger.append(OBSERVED);
+		await ledger.append(BASELINED);
+
+		const events = await ledger.getAllEvents();
+		expect(storage.readAllCalls).toBe(2);
+		expect(events).toHaveLength(2);
+		expect(events.map((event) => event.type)).toEqual([FindingStatus.OBSERVED, FindingStatus.BASELINED]);
 	});
 });

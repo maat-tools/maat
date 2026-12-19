@@ -1,4 +1,4 @@
-import type { Finding } from './types';
+import type { FindingState, LedgerEvent } from './ledger';
 
 export const INSIGHT_FACTORY_BRAND = Symbol.for('maat.InsightFactory');
 export const INSIGHT_SET_BRAND = Symbol.for('maat.InsightSet');
@@ -21,10 +21,15 @@ export type InsightResult = {
 	data: unknown;
 };
 
+export type InsightInput = {
+	readonly findings: readonly FindingState[];
+	readonly events: readonly LedgerEvent[];
+};
+
 export interface Insight {
 	readonly id: string;
 	readonly needRules: readonly string[];
-	analyze(findings: Finding[]): InsightResult[];
+	analyze(input: InsightInput): InsightResult[];
 }
 
 export type InsightFactory<TOptions = Record<string, never>> = (options?: TOptions) => Insight;

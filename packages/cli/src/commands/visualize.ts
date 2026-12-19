@@ -91,7 +91,12 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 			const out = {
 				findings: Object.fromEntries(groupedFindings),
 				...(insights && this.insights.length > 0
-					? { insights: await this.runInsightsIfEnabled(allFindingsState.map(toFinding)) }
+					? {
+							insights: await this.runInsightsIfEnabled({
+								findings: allFindingsState,
+								events: await this.ledger.getAllEvents(),
+							}),
+						}
 					: {}),
 			};
 
@@ -112,8 +117,11 @@ export class Visualize extends MaatCommandBase implements MaatCommand {
 			this.presenter.findingGroup(records.map(toFinding), (id) => this.kernel.getRuleById(id));
 		}
 
-		if (insights) {
-			const results = await this.runInsightsIfEnabled(allFindingsState.map(toFinding));
+		if (insights && this.insights.length > 0) {
+			const results = await this.runInsightsIfEnabled({
+				findings: allFindingsState,
+				events: await this.ledger.getAllEvents(),
+			});
 			if (results.length > 0) {
 				const heading = `INSIGHTS (${results.length})`;
 				this.presenter.section(heading);

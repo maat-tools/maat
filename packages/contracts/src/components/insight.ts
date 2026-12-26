@@ -47,7 +47,7 @@ export function defineInsightSet<T>(factories: BrandedInsightFactory<T>[]): Bran
 	};
 }
 
-export function isInsightFactory(fn: unknown): fn is BrandedInsightFactory<Record<string, never>> {
+export function isInsightFactory(fn: unknown): fn is BrandedInsightFactory<unknown> {
 	return typeof fn === 'function' && (fn as unknown as Record<symbol, unknown>)[INSIGHT_FACTORY_BRAND] === true;
 }
 

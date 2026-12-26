@@ -15,5 +15,6 @@
 		"rootDir": "src"
 	},
 	"include": ["src/**/*"],
+	"exclude": ["src/**/*.test.ts"],
 	"references": [{ "path": "../contracts/tsconfig.build.json" }, { "path": "../vocabulary/tsconfig.build.json" }]
 }

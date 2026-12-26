@@ -37,11 +37,6 @@ describe('Kernel.registerCollector validation', () => {
 			'provideFacts',
 		);
 	});
-
-	test('throws if collect is not a function', () => {
-		const collector = { id: 'c', provideFacts: ['testFacts'] as const, collect: 'bad' };
-		expect(() => new Kernel().registerCollector(collector as unknown as Collector<'testFacts'>)).toThrow('collect');
-	});
 });
 
 describe('Kernel.registerRule validation', () => {
@@ -87,16 +82,6 @@ describe('Kernel.registerRule validation', () => {
 			describeArtifact: () => ({}),
 		};
 		expect(() => new Kernel().registerRule(rule as unknown as Rule<'testFacts'>)).toThrow('non-empty id');
-	});
-
-	test('throws if evaluate is not a function', () => {
-		const rule = { instanceId: 'r@v1', id: 'r@v1', needFacts: ['testFacts'] as const, evaluate: 'bad' };
-		expect(() => new Kernel().registerRule(rule as unknown as Rule<'testFacts'>)).toThrow('evaluate');
-	});
-
-	test('throws if needFacts is not an array', () => {
-		const rule = { instanceId: 'r@v1', id: 'r@v1', needFacts: 'bad', evaluate: () => [], describeArtifact: () => ({}) };
-		expect(() => new Kernel().registerRule(rule as unknown as Rule<'testFacts'>)).toThrow('needFacts array');
 	});
 
 	test('throws if needFacts is empty', () => {
@@ -145,30 +130,6 @@ describe('Kernel.registerEnricher validation', () => {
 		};
 		expect(() => new Kernel().registerEnricher(enricher as unknown as Enricher<'testFacts', never>)).toThrow(
 			'provideFacts',
-		);
-	});
-
-	test('throws if enrich is not a function', () => {
-		const enricher = {
-			id: 'e',
-			needFacts: ['testFacts'] as const,
-			provideFacts: ['enrichedFacts'] as const,
-			enrich: 'bad',
-		};
-		expect(() => new Kernel().registerEnricher(enricher as unknown as Enricher<'testFacts', 'enrichedFacts'>)).toThrow(
-			'enrich',
-		);
-	});
-
-	test('throws if needFacts is not an array', () => {
-		const enricher = {
-			id: 'e',
-			needFacts: 'bad',
-			provideFacts: ['enrichedFacts'] as const,
-			enrich: async () => ({ enrichedFacts: [] }),
-		};
-		expect(() => new Kernel().registerEnricher(enricher as unknown as Enricher<'testFacts', 'enrichedFacts'>)).toThrow(
-			'needFacts array',
 		);
 	});
 

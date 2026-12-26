@@ -46,6 +46,17 @@ bun run maat check
 - Dependency boundaries: `contracts` is pure; `vocabulary` depends on `contracts`; `kernel` depends on `contracts`; `core` depends on `contracts` and `utils`.
 - Formatting and linting use Biome. Commits follow Conventional Commits. Code, docs, commits, and PRs are in English.
 
+## Testing
+
+Four layers, ordered from cheapest to most expensive:
+
+1. **State machine (`@maat-tools/core`)**: 100% coverage of ledger transitions and fold invariants.
+2. **Unit tests (`packages/*/src/**/*.test.ts`)**: exhaustive, fast, in-process coverage per package, including CLI commands using `ConsoleCapture`, `ExitCapture`, and `LedgerHarness` from `@maat-tools/testing`.
+3. **End-to-end (`tests/e2e/`)**: happy path only for each CLI command and pipeline boundary. Flag validation, error paths, and reconciliation branches belong in unit tests.
+4. **Packed smoke test (`bun run test:pack`)**: verifies bundled `dist` output and identical fingerprints across Node and Bun.
+
+Do not write ceremonial tests that mirror static literals/constants, assert trivial `instanceof` checks, or pin private internal formulas.
+
 ## Terminology
 
 See `docs/glossary.md`.

@@ -1,26 +1,32 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Project } from 'ts-morph';
 import { collectPositionalAccesses, collectPositionalSources } from './positional';
 
-function projectFromSource(source: string, filePath = 'src/index.ts') {
-	const project = new Project({ useInMemoryFileSystem: true });
-	const sourceFile = project.createSourceFile(filePath, source);
-	return { project, sourceFile, file: filePath };
+const sharedProject = new Project({ useInMemoryFileSystem: true });
+
+function sourceFromCode(source: string, filePath = 'src/index.ts') {
+	const sourceFile = sharedProject.createSourceFile(filePath, source, { overwrite: true });
+	return { sourceFile, file: filePath };
 }
 
-function projectFromSources(files: Record<string, string>) {
-	const project = new Project({ useInMemoryFileSystem: true });
+function sourcesFromCode(files: Record<string, string>) {
 	const entries = Object.entries(files);
 	for (const [path, source] of entries) {
-		project.createSourceFile(path, source);
+		sharedProject.createSourceFile(path, source, { overwrite: true });
 	}
 	const [firstPath] = entries[0] ?? ['src/index.ts'];
-	return { project, sourceFile: project.getSourceFileOrThrow(firstPath), file: firstPath };
+	return { sourceFile: sharedProject.getSourceFileOrThrow(firstPath), file: firstPath };
 }
+
+afterEach(() => {
+	for (const sourceFile of sharedProject.getSourceFiles()) {
+		sharedProject.removeSourceFile(sourceFile);
+	}
+});
 
 describe('collectPositionalSources()', () => {
 	test('detects function returning tuple as positional source', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'export function getUserDetails(): [string, string, number, boolean] { return ["a", "b", 1, true]; }',
 		);
 		const [source] = collectPositionalSources(sourceFile, file);
@@ -32,14 +38,14 @@ describe('collectPositionalSources()', () => {
 	});
 
 	test('detects array literal variable as positional source', () => {
-		const { sourceFile, file } = projectFromSource('const config = ["admin", 8080, true];');
+		const { sourceFile, file } = sourceFromCode('const config = ["admin", 8080, true];');
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.name).toBe('config');
 		expect(source?.isHeterogeneous).toBe(true);
 	});
 
 	test('propagates tuple source to variable assigned from function call', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			function getUserDetails(): [string, string, number, boolean] { return ["a", "b", 1, true]; }
 			const user = getUserDetails();
 		`);
@@ -51,13 +57,13 @@ describe('collectPositionalSources()', () => {
 	});
 
 	test('does not flag named object returns as positional source', () => {
-		const { sourceFile, file } = projectFromSource('function getUserObject() { return { firstName: "Thomas" }; }');
+		const { sourceFile, file } = sourceFromCode('function getUserObject() { return { firstName: "Thomas" }; }');
 		const sources = collectPositionalSources(sourceFile, file);
 		expect(sources.some((s) => s.name === 'getUserObject')).toBe(false);
 	});
 
 	test('detects function returning array literal without explicit return type', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'function getUserDetailsImplicit() { return ["Thomas", "Richards", 1984, true]; }',
 		);
 		const [source] = collectPositionalSources(sourceFile, file);
@@ -67,9 +73,7 @@ describe('collectPositionalSources()', () => {
 	});
 
 	test('detects type-asserted array as positional source', () => {
-		const { sourceFile, file } = projectFromSource(
-			'const typedTuple = [1, "hello", true] as [number, string, boolean];',
-		);
+		const { sourceFile, file } = sourceFromCode('const typedTuple = [1, "hello", true] as [number, string, boolean];');
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.name).toBe('typedTuple');
 		expect(source?.isHeterogeneous).toBe(true);
@@ -81,7 +85,7 @@ describe('collectPositionalSources()', () => {
 	});
 
 	test('widens literal types to base types for homogeneous check', () => {
-		const { sourceFile, file } = projectFromSource("const homogeneousStrings = ['foo', 'bar', 'baz'];");
+		const { sourceFile, file } = sourceFromCode("const homogeneousStrings = ['foo', 'bar', 'baz'];");
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.name).toBe('homogeneousStrings');
 		expect(source?.isHeterogeneous).toBe(false);
@@ -93,25 +97,31 @@ describe('collectPositionalSources()', () => {
 	});
 
 	test('detects known positional API: split', () => {
-		const { sourceFile, file } = projectFromSource('const dateParts = "2024-03-15".split("-");');
+		const { sourceFile, file } = sourceFromCode('const dateParts = "2024-03-15".split("-");');
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.name).toBe('dateParts');
 	});
 
+	test('detects known positional API: match', () => {
+		const { sourceFile, file } = sourceFromCode('const matchResult = "abc123".match(/(\\d+)/);');
+		const [source] = collectPositionalSources(sourceFile, file);
+		expect(source?.name).toBe('matchResult');
+	});
+
 	test('detects known positional API: Object.values', () => {
-		const { sourceFile, file } = projectFromSource('const values = Object.values({ a: 1 });');
+		const { sourceFile, file } = sourceFromCode('const values = Object.values({ a: 1 });');
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.name).toBe('values');
 	});
 
 	test('detects known positional API: Object.entries', () => {
-		const { sourceFile, file } = projectFromSource('const entries = Object.entries({ a: 1 });');
+		const { sourceFile, file } = sourceFromCode('const entries = Object.entries({ a: 1 });');
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.name).toBe('entries');
 	});
 
 	test('detects class method with explicit tuple return type', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			class DataParser {
 				parse(raw: string): [string, number, boolean] { return [raw, raw.length, raw.length > 0]; }
 			}
@@ -124,7 +134,7 @@ describe('collectPositionalSources()', () => {
 	});
 
 	test('each source has file, name, positions, and location', () => {
-		const { sourceFile, file } = projectFromSource('const config = ["admin", 8080, true];');
+		const { sourceFile, file } = sourceFromCode('const config = ["admin", 8080, true];');
 		const [source] = collectPositionalSources(sourceFile, file);
 		expect(source?.file).toBe(file);
 		expect(typeof source?.name).toBe('string');
@@ -135,7 +145,7 @@ describe('collectPositionalSources()', () => {
 
 describe('collectPositionalAccesses()', () => {
 	test('detects index access (user[3])', () => {
-		const { sourceFile, file } = projectFromSource('const user = ["a", "b", 1, true]; const isAdmin = user[3];');
+		const { sourceFile, file } = sourceFromCode('const user = ["a", "b", 1, true]; const isAdmin = user[3];');
 		const [access] = collectPositionalAccesses(sourceFile, file, '/');
 		expect(access?.name).toBe('user');
 		expect(access?.accessedIndex).toBe(3);
@@ -143,7 +153,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('detects array destructuring access', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'function getDetails(): [string, number] { return ["a", 1]; } const [first] = getDetails();',
 		);
 		const access = collectPositionalAccesses(sourceFile, file, '/').find(
@@ -153,7 +163,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('detects destructuring from variable', () => {
-		const { sourceFile, file } = projectFromSource('const config = ["admin", 8080, true]; const [role] = config;');
+		const { sourceFile, file } = sourceFromCode('const config = ["admin", 8080, true]; const [role] = config;');
 		const access = collectPositionalAccesses(sourceFile, file, '/').find(
 			(a) => a.name === 'config' && a.accessKind === 'destructuring',
 		);
@@ -161,7 +171,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('does not flag named property access', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'const namedUser = { firstName: "Thomas" }; const n = namedUser.firstName;',
 		);
 		const access = collectPositionalAccesses(sourceFile, file, '/').find((a) => a.name === 'namedUser');
@@ -169,7 +179,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('detects computed index access with variable', () => {
-		const { sourceFile, file } = projectFromSource('const config = ["a", "b"]; const idx = 1; const v = config[idx];');
+		const { sourceFile, file } = sourceFromCode('const config = ["a", "b"]; const idx = 1; const v = config[idx];');
 		const access = collectPositionalAccesses(sourceFile, file, '/').find(
 			(a) => a.name === 'config' && a.accessedIndex === 'idx',
 		);
@@ -177,9 +187,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('detects computed index access with expression', () => {
-		const { sourceFile, file } = projectFromSource(
-			'const config = ["a", "b"]; const idx = 1; const v = config[idx + 1];',
-		);
+		const { sourceFile, file } = sourceFromCode('const config = ["a", "b"]; const idx = 1; const v = config[idx + 1];');
 		const access = collectPositionalAccesses(sourceFile, file, '/').find(
 			(a) => a.name === 'config' && a.accessedIndex === 'idx + 1',
 		);
@@ -187,7 +195,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('detects computed index access with function call', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'const config = ["a", "b"]; function getIndex() { return 2; } const v = config[getIndex()];',
 		);
 		const access = collectPositionalAccesses(sourceFile, file, '/').find(
@@ -197,7 +205,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('tracks cross-file origin for imported sources', () => {
-		const { sourceFile, file } = projectFromSources({
+		const { sourceFile, file } = sourcesFromCode({
 			'src/remote.ts': `
 				import { getUserDetails } from './positional';
 				const remoteUser = getUserDetails();
@@ -221,7 +229,7 @@ describe('collectPositionalAccesses()', () => {
 	});
 
 	test('each access has file, name, accessedIndex, and location', () => {
-		const { sourceFile, file } = projectFromSource('const config = ["a"]; const v = config[0];');
+		const { sourceFile, file } = sourceFromCode('const config = ["a"]; const v = config[0];');
 		const [access] = collectPositionalAccesses(sourceFile, file, '/');
 		expect(access?.file).toBe(file);
 		expect(typeof access?.name).toBe('string');

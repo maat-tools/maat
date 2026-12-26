@@ -1,16 +1,24 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Project } from 'ts-morph';
 import { collectFunctionSignatures } from './functions';
 
-function projectFromSource(source: string) {
-	const project = new Project({ useInMemoryFileSystem: true });
-	const sourceFile = project.createSourceFile('src/index.ts', source);
-	return { project, sourceFile, file: 'src/index.ts' };
+const sharedProject = new Project({ useInMemoryFileSystem: true });
+
+function sourceFromCode(source: string) {
+	const file = 'src/index.ts';
+	const sourceFile = sharedProject.createSourceFile(file, source, { overwrite: true });
+	return { sourceFile, file };
 }
+
+afterEach(() => {
+	for (const sourceFile of sharedProject.getSourceFiles()) {
+		sharedProject.removeSourceFile(sourceFile);
+	}
+});
 
 describe('collectFunctionSignatures() — functions', () => {
 	test('captures exported functions', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'export function greet(name: string): string { return "Hello, " + name + "!"; }',
 		);
 		const [fn] = collectFunctionSignatures(sourceFile, file);
@@ -21,14 +29,14 @@ describe('collectFunctionSignatures() — functions', () => {
 	});
 
 	test('captures non-exported functions', () => {
-		const { sourceFile, file } = projectFromSource('function hidden(): void {}');
+		const { sourceFile, file } = sourceFromCode('function hidden(): void {}');
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.name).toBe('hidden');
 		expect(fn?.exported).toBe(false);
 	});
 
 	test('collects parameters with types and positions', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'export function sendEmail(firstName: string, lastName: string, email: string, subject: string, body: string): void {}',
 		);
 		const [fn] = collectFunctionSignatures(sourceFile, file);
@@ -38,7 +46,7 @@ describe('collectFunctionSignatures() — functions', () => {
 	});
 
 	test('flags homogeneous input types', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'export function sendEmail(firstName: string, lastName: string): void {}',
 		);
 		const [fn] = collectFunctionSignatures(sourceFile, file);
@@ -46,7 +54,7 @@ describe('collectFunctionSignatures() — functions', () => {
 	});
 
 	test('flags heterogeneous input types', () => {
-		const { sourceFile, file } = projectFromSource(
+		const { sourceFile, file } = sourceFromCode(
 			'export function createUser(name: string, email: string, age: number, isAdmin: boolean): void {}',
 		);
 		const [fn] = collectFunctionSignatures(sourceFile, file);
@@ -54,13 +62,13 @@ describe('collectFunctionSignatures() — functions', () => {
 	});
 
 	test('captures output returnType for void function', () => {
-		const { sourceFile, file } = projectFromSource('export function noop(): void {}');
+		const { sourceFile, file } = sourceFromCode('export function noop(): void {}');
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.output.returnType).toBe('void');
 	});
 
 	test('captures output returnType for union type', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			interface User { id: number; }
 			export function findById(id: number): User | undefined { return undefined; }
 		`);
@@ -69,20 +77,20 @@ describe('collectFunctionSignatures() — functions', () => {
 	});
 
 	test('flags output homogeneous for single return type', () => {
-		const { sourceFile, file } = projectFromSource('export function greet(): string { return "hi"; }');
+		const { sourceFile, file } = sourceFromCode('export function greet(): string { return "hi"; }');
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.output.heterogeneous).toBe(false);
 		expect(fn?.output.returnType).toBe('string');
 	});
 
 	test('flags output heterogeneous for union return type', () => {
-		const { sourceFile, file } = projectFromSource('export function maybe(): string | number { return 1; }');
+		const { sourceFile, file } = sourceFromCode('export function maybe(): string | number { return 1; }');
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.output.heterogeneous).toBe(true);
 	});
 
 	test('collects returnSites for function with return statement', () => {
-		const { sourceFile, file } = projectFromSource('export function greet(): string { return "Hello, world!"; }');
+		const { sourceFile, file } = sourceFromCode('export function greet(): string { return "Hello, world!"; }');
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.output.returnSites).toHaveLength(1);
 		expect(fn?.output.returnSites[0]?.value).toContain('Hello,');
@@ -90,7 +98,7 @@ describe('collectFunctionSignatures() — functions', () => {
 	});
 
 	test('void functions have no returnSites', () => {
-		const { sourceFile, file } = projectFromSource('export function noop(): void {}');
+		const { sourceFile, file } = sourceFromCode('export function noop(): void {}');
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.output.returnSites).toHaveLength(0);
 	});
@@ -98,7 +106,7 @@ describe('collectFunctionSignatures() — functions', () => {
 
 describe('collectFunctionSignatures() — class methods', () => {
 	test('captures public class methods', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			class UserService {
 				findById(id: number): User | undefined { return undefined; }
 			}
@@ -109,7 +117,7 @@ describe('collectFunctionSignatures() — class methods', () => {
 	});
 
 	test('captures private class methods as non-exported', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			class UserService {
 				private helper(): void {}
 			}
@@ -120,7 +128,7 @@ describe('collectFunctionSignatures() — class methods', () => {
 	});
 
 	test('collects method parameters', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			class UserService {
 				findById(id: number): User | undefined { return undefined; }
 			}
@@ -130,7 +138,7 @@ describe('collectFunctionSignatures() — class methods', () => {
 	});
 
 	test('collects method returnSites', () => {
-		const { sourceFile, file } = projectFromSource(`
+		const { sourceFile, file } = sourceFromCode(`
 			class UserService {
 				findById(id: number): User | undefined { return this.users.find((u) => u.id === id); }
 			}

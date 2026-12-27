@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { FindingStatus } from '@maat-tools/contracts';
 import { LedgerHarness, runCli, stripAnsi } from '@maat-tools/testing';
 
@@ -23,7 +23,7 @@ async function readLedgerEvents(ledgerPath: string): Promise<Record<string, unkn
 }
 
 describe('maat check', () => {
-	const ledger = new LedgerHarness();
+	const ledger = new LedgerHarness(dirname(SAMPLE_CONFIG));
 
 	beforeEach(async () => await ledger.setup());
 	afterEach(async () => await ledger.teardown());

@@ -9,12 +9,17 @@ export class LedgerHarness {
 	public path!: string;
 	public storage!: FilePathLedgerStorage;
 	public ledger!: Ledger;
+	private readonly baseDir: string;
+
+	public constructor(baseDir: string = tmpdir()) {
+		this.baseDir = baseDir;
+	}
 
 	public async setup(): Promise<void> {
-		this.dir = join(tmpdir(), `maat-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+		this.dir = join(this.baseDir, `.maat-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		await mkdir(this.dir, { recursive: true });
 		this.path = join(this.dir, 'ledger.ndjson');
-		this.storage = new FilePathLedgerStorage({ path: this.path });
+		this.storage = new FilePathLedgerStorage({ path: this.path, rootDir: this.dir });
 		this.ledger = new Ledger(this.storage);
 		await this.ledger.initialize();
 	}

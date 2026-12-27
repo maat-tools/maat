@@ -17,6 +17,7 @@ import {
 	isRuleSet,
 	LOGGER_BRAND,
 	type Logger,
+	type PluginContext,
 } from '@maat-tools/contracts';
 import { Ledger, type MaatConfig } from '@maat-tools/core';
 import { Kernel } from '@maat-tools/kernel';
@@ -118,12 +119,17 @@ export class MaatCLI {
 			process.exit(1);
 		}
 
-		await this.registerCollectors(loadedConfig.config);
-		await this.registerClassifiers(loadedConfig.config);
-		await this.registerEnrichers(loadedConfig.config);
+		const pluginContext: PluginContext = {
+			rootDir: loadedConfig.rootDir,
+			logger: createCliLogger(this.presenter, argv),
+		};
+
+		await this.registerCollectors(loadedConfig.config, pluginContext);
+		await this.registerClassifiers(loadedConfig.config, pluginContext);
+		await this.registerEnrichers(loadedConfig.config, pluginContext);
 		await this.registerRules(loadedConfig.config);
 		await this.configureInsights(loadedConfig.config);
-		await this.configureLedger(loadedConfig.config, loadedConfig.rootDir, createCliLogger(this.presenter, argv));
+		await this.configureLedger(loadedConfig.config, pluginContext);
 
 		if (!this.ledger) {
 			this.presenter.warn('No ledger configured. Ledger-backed commands will require a ledger before they can run.\n');
@@ -168,9 +174,13 @@ export class MaatCLI {
 		}
 	}
 
-	private resolvePlugin(id: string): string {
+	private resolvePluginUrl(id: string): string {
 		const resolved = resolveModule(this.configFilePath, id);
-		const fileUrl = getFileURL(resolved);
+		return getFileURL(resolved);
+	}
+
+	private resolvePlugin(id: string): string {
+		const fileUrl = this.resolvePluginUrl(id);
 		if (this.resolvedPluginPaths.has(fileUrl)) {
 			throw new Error(`Plugin "${id}" is already registered`);
 		}
@@ -179,7 +189,7 @@ export class MaatCLI {
 		return fileUrl;
 	}
 
-	private async registerCollectors(maatConfig: MaatConfig) {
+	private async registerCollectors(maatConfig: MaatConfig, pluginContext: PluginContext) {
 		for (const entry of maatConfig.collectors) {
 			if (isCollector(entry)) {
 				this.kernel.registerCollector(entry);
@@ -200,7 +210,7 @@ export class MaatCLI {
 				);
 			}
 
-			const collector = factory(options);
+			const collector = factory(options, pluginContext);
 
 			if (!isCollector(collector)) {
 				throw new Error(
@@ -213,7 +223,7 @@ export class MaatCLI {
 		}
 	}
 
-	private async registerClassifiers(maatConfig: MaatConfig) {
+	private async registerClassifiers(maatConfig: MaatConfig, pluginContext: PluginContext) {
 		for (const entry of maatConfig.classifiers ?? []) {
 			if (isClassifier(entry)) {
 				this.kernel.registerClassifier(entry);
@@ -236,7 +246,7 @@ export class MaatCLI {
 				);
 			}
 
-			const classifier = factory(options);
+			const classifier = factory(options, pluginContext);
 
 			if (!isClassifier(classifier)) {
 				throw new Error(
@@ -274,7 +284,7 @@ export class MaatCLI {
 			}
 
 			const [ruleId, options] = resolveEntry(ruleEntry);
-			const exported = (await import(this.resolvePlugin(ruleId))).default;
+			const exported = (await import(this.resolvePluginUrl(ruleId))).default;
 
 			if (!isRuleFactory(exported) && !isRuleSet(exported)) {
 				throw new Error(
@@ -303,7 +313,7 @@ export class MaatCLI {
 		}
 	}
 
-	private async registerEnrichers(maatConfig: MaatConfig) {
+	private async registerEnrichers(maatConfig: MaatConfig, pluginContext: PluginContext) {
 		for (const entry of maatConfig.enrichers ?? []) {
 			if (isEnricher(entry)) {
 				this.kernel.registerEnricher(entry);
@@ -324,7 +334,7 @@ export class MaatCLI {
 				);
 			}
 
-			const enricher = factory(options);
+			const enricher = factory(options, pluginContext);
 
 			if (!isEnricher(enricher)) {
 				throw new Error(
@@ -391,7 +401,7 @@ export class MaatCLI {
 		}
 	}
 
-	private async configureLedger(maatConfig: MaatConfig, rootDir: string, logger: Logger) {
+	private async configureLedger(maatConfig: MaatConfig, pluginContext: PluginContext) {
 		if (!maatConfig.ledger) {
 			return;
 		}
@@ -416,7 +426,7 @@ export class MaatCLI {
 			);
 		}
 
-		const storage = factory(options, { rootDir, logger });
+		const storage = factory(options, pluginContext);
 
 		if (!isLedgerStorage(storage)) {
 			throw new Error(

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { defineEnricher, ENRICHER_FACTORY_BRAND, isEnricher, isEnricherFactory } from './enricher';
+import { LOGGER_BRAND, type PluginContext } from './ledger';
 
 describe('defineEnricher', () => {
 	test('returns function with brand symbol', () => {
@@ -11,6 +12,27 @@ describe('defineEnricher', () => {
 		}));
 		expect(typeof factory).toBe('function');
 		expect(factory[ENRICHER_FACTORY_BRAND]).toBe(true);
+	});
+
+	test('factory receives config and plugin context', () => {
+		const warnings: string[] = [];
+		const context: PluginContext = {
+			rootDir: '/work/repo-b',
+			logger: { [LOGGER_BRAND]: true, warn: (message) => warnings.push(message) },
+		};
+		const factory = defineEnricher((config: { label: string }, received: PluginContext) => {
+			received.logger.warn(`${received.rootDir}/${config.label}`);
+			return {
+				id: 'e',
+				needFacts: [],
+				provideFacts: [],
+				enrich: async () => ({ facts: {} }),
+			};
+		});
+
+		factory({ label: 'enricher' }, context);
+
+		expect(warnings).toEqual(['/work/repo-b/enricher']);
 	});
 });
 

@@ -1,4 +1,5 @@
 import type { FactRegistry } from '../registry';
+import type { PluginContext } from './ledger';
 
 export const ENRICHER_FACTORY_BRAND = Symbol.for('maat.EnricherFactory');
 
@@ -7,7 +8,7 @@ export type EnricherFactory<
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
 	TProduces extends keyof FactRegistry = keyof FactRegistry,
 	TOptionalNeeds extends keyof FactRegistry = never,
-> = (config: TConfig) => Enricher<TNeeds, TProduces, TOptionalNeeds>;
+> = (config: TConfig, context: PluginContext) => Enricher<TNeeds, TProduces, TOptionalNeeds>;
 
 export type EnricherOptions = {
 	useCache?: boolean;

@@ -12,6 +12,8 @@ import {
 	type LedgerEntryBase,
 	type LedgerEventInput,
 	type LedgerStorage,
+	LOGGER_BRAND,
+	type PluginContext,
 } from './ledger';
 
 function createValidStorage(): LedgerStorage {
@@ -34,6 +36,24 @@ describe('defineLedgerStorage', () => {
 		expect(isLedgerStorageFactory(() => createValidStorage())).toBe(false);
 		expect(isLedgerStorageFactory({})).toBe(false);
 		expect(isLedgerStorageFactory(null)).toBe(false);
+	});
+});
+
+describe('PluginContext', () => {
+	test('defineLedgerStorage factory receives config and plugin context', () => {
+		const warnings: string[] = [];
+		const context: PluginContext = {
+			rootDir: '/work/repo-b',
+			logger: { [LOGGER_BRAND]: true, warn: (message) => warnings.push(message) },
+		};
+		const factory = defineLedgerStorage((config: { path: string }, received: PluginContext) => {
+			received.logger.warn(`${received.rootDir}/${config.path}`);
+			return createValidStorage();
+		});
+
+		factory({ path: 'ledger.ndjson' }, context);
+
+		expect(warnings).toEqual(['/work/repo-b/ledger.ndjson']);
 	});
 });
 

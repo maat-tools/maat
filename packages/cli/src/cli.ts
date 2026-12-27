@@ -15,6 +15,8 @@ import {
 	isRuleBundle,
 	isRuleFactory,
 	isRuleSet,
+	LOGGER_BRAND,
+	type Logger,
 } from '@maat-tools/contracts';
 import { Ledger, type MaatConfig } from '@maat-tools/core';
 import { Kernel } from '@maat-tools/kernel';
@@ -61,6 +63,18 @@ function isHelpOrVersionRequest(argv: string[]): boolean {
 }
 
 const defaultStrictness = { strict: true };
+
+function createCliLogger(presenter: StdoutPresenter, argv: string[]): Logger {
+	const enabled = !argv.includes('--silent') && !argv.includes('--json');
+	return {
+		[LOGGER_BRAND]: true,
+		warn(message: string) {
+			if (enabled) {
+				presenter.warn(`${message}\n`);
+			}
+		},
+	};
+}
 
 export class MaatCLI {
 	private program: Command = new Command();
@@ -109,7 +123,7 @@ export class MaatCLI {
 		await this.registerEnrichers(loadedConfig.config);
 		await this.registerRules(loadedConfig.config);
 		await this.configureInsights(loadedConfig.config);
-		await this.configureLedger(loadedConfig.config);
+		await this.configureLedger(loadedConfig.config, loadedConfig.rootDir, createCliLogger(this.presenter, argv));
 
 		if (!this.ledger) {
 			this.presenter.warn('No ledger configured. Ledger-backed commands will require a ledger before they can run.\n');
@@ -377,7 +391,7 @@ export class MaatCLI {
 		}
 	}
 
-	private async configureLedger(maatConfig: MaatConfig) {
+	private async configureLedger(maatConfig: MaatConfig, rootDir: string, logger: Logger) {
 		if (!maatConfig.ledger) {
 			return;
 		}
@@ -402,7 +416,7 @@ export class MaatCLI {
 			);
 		}
 
-		const storage = factory(options);
+		const storage = factory(options, { rootDir, logger });
 
 		if (!isLedgerStorage(storage)) {
 			throw new Error(

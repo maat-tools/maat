@@ -270,6 +270,9 @@ export {
 	isLedgerStorageFactory,
 	isRuleBuilder,
 	type LedgerStorage,
+	LOGGER_BRAND,
+	type Logger,
+	type PluginContext,
 	type Rule,
 	type RuleBuilder,
 } from '@maat-tools/contracts';

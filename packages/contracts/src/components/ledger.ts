@@ -1,6 +1,17 @@
 import type { Artifact } from './types';
 
 export const LEDGER_STORAGE_FACTORY_BRAND = Symbol.for('maat.LedgerStorageFactory');
+export const LOGGER_BRAND = Symbol.for('maat.Logger');
+
+export interface Logger {
+	readonly [LOGGER_BRAND]: true;
+	warn(message: string): void;
+}
+
+export type PluginContext = {
+	readonly rootDir: string;
+	readonly logger: Logger;
+};
 
 export const FindingStatus = {
 	OBSERVED: 'finding.observed',
@@ -94,7 +105,10 @@ export interface LedgerStorage {
 	appendMany(events: readonly LedgerEvent[]): Promise<void>;
 }
 
-export type LedgerStorageFactory<TConfig = Record<string, never>> = (config: TConfig) => LedgerStorage;
+export type LedgerStorageFactory<TConfig = Record<string, never>> = (
+	config: TConfig,
+	context: PluginContext,
+) => LedgerStorage;
 
 export type BrandedLedgerStorageFactory<TConfig = Record<string, never>> = LedgerStorageFactory<TConfig> & {
 	readonly [LEDGER_STORAGE_FACTORY_BRAND]: true;

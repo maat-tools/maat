@@ -1,4 +1,5 @@
 import type { FactRegistry } from '../registry';
+import type { PluginContext } from './ledger';
 
 export const COLLECTOR_FACTORY_BRAND = Symbol.for('maat.CollectorFactory');
 
@@ -15,6 +16,7 @@ export type AnyCollector = Omit<Collector<never>, 'provideFacts' | 'collect'> & 
 
 export type CollectorFactory<TConfig, TKeys extends keyof FactRegistry = keyof FactRegistry> = (
 	config: TConfig,
+	context: PluginContext,
 ) => Collector<TKeys>;
 
 export type BrandedCollectorFactory<TConfig, TKeys extends keyof FactRegistry = keyof FactRegistry> = CollectorFactory<

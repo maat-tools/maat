@@ -1,11 +1,3 @@
-const collector = {
-	id: 'probe-collector',
-	provideFacts: ['probeSeed'],
-	async collect() {
-		return { probeSeed: [] };
-	},
-};
-
 const rule = {
 	instanceId: 'probe-rule',
 	id: 'probe-rule',
@@ -20,7 +12,9 @@ const rule = {
 
 export default {
 	check: { strict: false },
-	collectors: [collector],
+	collectors: [['./probe-collector.ts', {}]],
+	classifiers: [['./probe-classifier.ts', {}]],
+	enrichers: [['./probe-enricher.ts', {}]],
 	rules: [rule],
 	ledger: ['./probe-ledger.ts', {}],
 };

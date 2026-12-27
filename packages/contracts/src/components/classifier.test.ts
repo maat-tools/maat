@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CLASSIFIER_FACTORY_BRAND, defineClassifier, isClassifier, isClassifierFactory } from './classifier';
+import { LOGGER_BRAND, type PluginContext } from './ledger';
 
 describe('defineClassifier', () => {
 	test('returns function with brand symbol', () => {
@@ -11,6 +12,27 @@ describe('defineClassifier', () => {
 		}));
 		expect(typeof factory).toBe('function');
 		expect(factory[CLASSIFIER_FACTORY_BRAND]).toBe(true);
+	});
+
+	test('factory receives config and plugin context', () => {
+		const warnings: string[] = [];
+		const context: PluginContext = {
+			rootDir: '/work/repo-b',
+			logger: { [LOGGER_BRAND]: true, warn: (message) => warnings.push(message) },
+		};
+		const factory = defineClassifier((config: { label: string }, received: PluginContext) => {
+			received.logger.warn(`${received.rootDir}/${config.label}`);
+			return {
+				id: 'c',
+				needFacts: [],
+				provideFacts: [],
+				classify: async () => ({ facts: {} }),
+			};
+		});
+
+		factory({ label: 'classifier' }, context);
+
+		expect(warnings).toEqual(['/work/repo-b/classifier']);
 	});
 });
 

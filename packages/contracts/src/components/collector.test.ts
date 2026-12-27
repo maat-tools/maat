@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { COLLECTOR_FACTORY_BRAND, defineCollector, isCollector } from './collector';
+import { LOGGER_BRAND, type PluginContext } from './ledger';
 
 describe('defineCollector', () => {
 	test('returns function with brand symbol', () => {
@@ -10,6 +11,26 @@ describe('defineCollector', () => {
 		}));
 		expect(typeof factory).toBe('function');
 		expect(factory[COLLECTOR_FACTORY_BRAND]).toBe(true);
+	});
+
+	test('factory receives config and plugin context', () => {
+		const warnings: string[] = [];
+		const context: PluginContext = {
+			rootDir: '/work/repo-b',
+			logger: { [LOGGER_BRAND]: true, warn: (message) => warnings.push(message) },
+		};
+		const factory = defineCollector((config: { label: string }, received: PluginContext) => {
+			received.logger.warn(`${received.rootDir}/${config.label}`);
+			return {
+				id: 'c',
+				provideFacts: [],
+				collect: async () => ({}),
+			};
+		});
+
+		factory({ label: 'collector' }, context);
+
+		expect(warnings).toEqual(['/work/repo-b/collector']);
 	});
 });
 

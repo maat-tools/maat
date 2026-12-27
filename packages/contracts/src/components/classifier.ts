@@ -1,4 +1,5 @@
 import type { FactRegistry } from '../registry';
+import type { PluginContext } from './ledger';
 
 export const CLASSIFIER_FACTORY_BRAND = Symbol.for('maat.ClassifierFactory');
 
@@ -6,7 +7,7 @@ export type ClassifierFactory<
 	TConfig,
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
 	TProduces extends keyof FactRegistry = keyof FactRegistry,
-> = (config: TConfig) => Classifier<TNeeds, TProduces>;
+> = (config: TConfig, context: PluginContext) => Classifier<TNeeds, TProduces>;
 
 export type ClassifierOptions = {
 	useCache?: boolean;

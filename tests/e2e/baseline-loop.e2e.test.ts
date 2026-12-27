@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { LedgerHarness, runCli } from '@maat-tools/testing';
 
 const SAMPLE_CONFIG = resolve(import.meta.dir, '../fixtures/sample-project/maat.config.ts');
@@ -7,7 +7,7 @@ const SAMPLE_CONFIG = resolve(import.meta.dir, '../fixtures/sample-project/maat.
 const TIMEOUT = 30_000;
 
 describe('maat — check → baseline → check loop', () => {
-	const ledger = new LedgerHarness();
+	const ledger = new LedgerHarness(dirname(SAMPLE_CONFIG));
 
 	beforeEach(async () => await ledger.setup());
 	afterEach(async () => await ledger.teardown());

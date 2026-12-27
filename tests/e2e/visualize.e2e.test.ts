@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import type { RuleOutput } from '@maat-tools/contracts';
 import { LedgerHarness, runCli, scenarioObserved, stripAnsi } from '@maat-tools/testing';
 
@@ -15,7 +15,7 @@ const FINDING_A: RuleOutput = {
 };
 
 describe('maat visualize', () => {
-	const ledger = new LedgerHarness();
+	const ledger = new LedgerHarness(dirname(SAMPLE_CONFIG));
 
 	beforeEach(async () => await ledger.setup());
 	afterEach(async () => await ledger.teardown());

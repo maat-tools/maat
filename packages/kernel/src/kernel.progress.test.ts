@@ -1,7 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import type { Enricher } from '@maat-tools/contracts';
+import type { Enricher, Rule } from '@maat-tools/contracts';
 import { makeCollector, makeEnricher, makeRule } from '@maat-tools/testing';
 import { Kernel } from './index';
+
+function makeRuleConsumingEnriched(id = 'rule-enriched@v1'): Rule<'enrichedFacts'> {
+	return {
+		instanceId: id,
+		id,
+		needFacts: ['enrichedFacts'] as const,
+		evaluate: () => ({ findings: [] }),
+		describeArtifact: (artifact) => ({ value: String(artifact.data) }),
+	};
+}
 
 describe('Kernel.run progress events', () => {
 	test('emits collector:start and collector:done for every collector', async () => {
@@ -31,12 +41,12 @@ describe('Kernel.run progress events', () => {
 		}
 	});
 
-	test('emits enricher:start and enricher:done for every enricher', async () => {
+	test('emits enricher:start and enricher:done for every active enricher', async () => {
 		const events: unknown[] = [];
 		const kernel = new Kernel()
 			.registerCollector(makeCollector(['x']))
 			.registerEnricher(makeEnricher())
-			.registerRule(makeRule());
+			.registerRule(makeRuleConsumingEnriched());
 
 		await kernel.run({
 			onProgress: (event) => events.push(event),
@@ -66,7 +76,7 @@ describe('Kernel.run progress events', () => {
 		await new Kernel()
 			.registerCollector(makeCollector(['x']))
 			.registerEnricher(enricher)
-			.registerRule(makeRule())
+			.registerRule(makeRuleConsumingEnriched())
 			.run({
 				onProgress: (event) => events.push(event),
 			});
@@ -78,7 +88,7 @@ describe('Kernel.run progress events', () => {
 		});
 	});
 
-	test('skipped enricher emits done with zero tokens', async () => {
+	test('unconsumed enricher emits no progress events', async () => {
 		const events: unknown[] = [];
 		const skippedEnricher: Enricher<'otherFacts', 'enrichedFacts'> = {
 			id: 'skipped-enricher',
@@ -95,12 +105,11 @@ describe('Kernel.run progress events', () => {
 			onProgress: (event) => events.push(event),
 		});
 
-		const done = events.find((e) => (e as { type: string }).type === 'enricher:done');
-		expect(done).toBeDefined();
-		expect((done as { enriched: { usedTokens?: number } }).enriched).toEqual({ usedTokens: 0 });
+		expect(events.some((e) => (e as { type: string }).type === 'enricher:start')).toBe(false);
+		expect(events.some((e) => (e as { type: string }).type === 'enricher:done')).toBe(false);
 	});
 
-	test('empty-needFacts enricher emits done with returned tokens', async () => {
+	test('empty-needFacts active enricher emits done with returned tokens', async () => {
 		const events: unknown[] = [];
 		const enricher: Enricher<never, 'enrichedFacts'> = {
 			id: 'standalone-enricher',
@@ -112,7 +121,7 @@ describe('Kernel.run progress events', () => {
 		await new Kernel()
 			.registerCollector(makeCollector(['x']))
 			.registerEnricher(enricher)
-			.registerRule(makeRule())
+			.registerRule(makeRuleConsumingEnriched())
 			.run({
 				onProgress: (event) => events.push(event),
 			});

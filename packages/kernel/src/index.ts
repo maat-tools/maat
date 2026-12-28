@@ -30,6 +30,13 @@ type StoredEnricher = {
 	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
 };
 
+type ExecutionPlan = {
+	activeClassifiers: StoredClassifier[];
+	activeEnrichers: StoredEnricher[];
+	warnings: string[];
+	requiredFactKeys: Set<keyof FactRegistry>;
+};
+
 export type KernelResult = {
 	findings: Finding[];
 	warnings?: string[];
@@ -146,27 +153,20 @@ export class Kernel {
 		onProgress?: (event: KernelProgressEvent) => void;
 	}): Promise<KernelResult> {
 		let facts: Partial<FactRegistry> = {};
+		let classifierFacts: Partial<FactRegistry> = {};
 		const factsRequiringVerification = new Map<string, (keyof FactRegistry)[]>();
 		const onProgress = options?.onProgress;
 
-		if (this.collectors.length === 0) {
-			return { findings: [] };
-		}
 		if (this.rules.length === 0) {
 			return { findings: [] };
 		}
 
-		const requiredFacts = [
-			...new Set(this.rules.flatMap((rule) => rule.needFacts)),
-			...new Set(this.classifiers.flatMap((classifier) => classifier.needFacts)),
-			...new Set(this.enrichers.flatMap((enricher) => enricher.needFacts)),
-		];
-		const requiredFactKeys = new Set<keyof FactRegistry>(requiredFacts);
+		const plan = this.resolveExecutionPlan();
 
 		const collectedResults = await Promise.all(
 			this.collectors.map(async (collector, i) => {
 				onProgress?.({ type: 'collector:start', collectorId: collector.id, index: i, total: this.collectors.length });
-				const collected = await collector.collect({ requiredFactKeys });
+				const collected = await collector.collect({ requiredFactKeys: plan.requiredFactKeys });
 				onProgress?.({ type: 'collector:done', collectorId: collector.id, index: i, total: this.collectors.length });
 
 				return collected;
@@ -178,16 +178,11 @@ export class Kernel {
 		}
 
 		const classifierResults = await Promise.all(
-			this.classifiers.map(async (classifier) => {
+			plan.activeClassifiers.map(async (classifier) => {
 				if (classifier.needFacts.length === 0) {
 					const classified = await classifier.classify(undefined, { useCache: options?.useCache ?? true });
 					factsRequiringVerification.set(classifier.id, [...classifier.provideFacts]);
 					return classified;
-				}
-
-				const hasFacts = classifier.needFacts.every((key) => key in facts);
-				if (!hasFacts) {
-					return { facts: {} };
 				}
 
 				const classified = await classifier.classify(
@@ -200,26 +195,14 @@ export class Kernel {
 		);
 
 		for (const classified of classifierResults) {
-			facts = this.mergeFacts(facts, classified.facts);
+			classifierFacts = this.mergeFacts(classifierFacts, classified.facts);
 		}
 
 		const enricherResults = await Promise.all(
-			this.enrichers.map(async (enricher, i) => {
-				onProgress?.({ type: 'enricher:start', enricherId: enricher.id, index: i, total: this.enrichers.length });
+			plan.activeEnrichers.map(async (enricher, i) => {
+				onProgress?.({ type: 'enricher:start', enricherId: enricher.id, index: i, total: plan.activeEnrichers.length });
 
-				if (enricher.needFacts.length > 0 && !enricher.needFacts.every((key) => key in facts)) {
-					onProgress?.({
-						type: 'enricher:done',
-						enricherId: enricher.id,
-						index: i,
-						total: this.enrichers.length,
-						enriched: { usedTokens: 0 },
-					});
-
-					return { enriched: { facts: {} }, enricher };
-				}
-
-				const enricherInput = this.buildEnricherInput(enricher, facts);
+				const enricherInput = this.buildEnricherInput(enricher, facts, classifierFacts);
 				const enriched = await enricher.enrich(enricherInput, { useCache: options?.useCache ?? true });
 				factsRequiringVerification.set(enricher.id, [...enricher.provideFacts]);
 
@@ -227,7 +210,7 @@ export class Kernel {
 					type: 'enricher:done',
 					enricherId: enricher.id,
 					index: i,
-					total: this.enrichers.length,
+					total: plan.activeEnrichers.length,
 					enriched: { usedTokens: enriched.usedTokens },
 				});
 
@@ -277,20 +260,130 @@ export class Kernel {
 
 		return {
 			findings: this.deduplicateFindingsByFingerprint(findingsByRule.flatMap((r) => r.findings)),
-			warnings: findingsByRule.flatMap((r) => r.warnings ?? []),
+			warnings: [...plan.warnings, ...findingsByRule.flatMap((r) => r.warnings ?? [])],
 		};
+	}
+
+	private resolveExecutionPlan(): ExecutionPlan {
+		const ruleNeededFacts = new Set<keyof FactRegistry>(this.rules.flatMap((rule) => rule.needFacts));
+		const collectorProvidedFacts = new Set<keyof FactRegistry>(
+			this.collectors.flatMap((collector) => collector.provideFacts),
+		);
+
+		const activeEnrichers = this.enrichers.filter((enricher) =>
+			enricher.provideFacts.some((key) => ruleNeededFacts.has(key)),
+		);
+		const skippedEnrichers = this.enrichers.filter(
+			(enricher) => !enricher.provideFacts.some((key) => ruleNeededFacts.has(key)),
+		);
+
+		const activeEnricherOptionalNeeds = new Set<keyof FactRegistry>(
+			activeEnrichers.flatMap((enricher) => enricher.optionalNeedFacts ?? []),
+		);
+		const activeClassifiers = this.classifiers.filter((classifier) =>
+			classifier.provideFacts.some((key) => activeEnricherOptionalNeeds.has(key)),
+		);
+		const skippedClassifiers = this.classifiers.filter(
+			(classifier) => !classifier.provideFacts.some((key) => activeEnricherOptionalNeeds.has(key)),
+		);
+
+		const allClassifierProvidedFacts = new Set<keyof FactRegistry>(
+			this.classifiers.flatMap((classifier) => classifier.provideFacts),
+		);
+		const activeEnricherProvidedFacts = new Set<keyof FactRegistry>(
+			activeEnrichers.flatMap((enricher) => enricher.provideFacts),
+		);
+		const ruleAllowedFacts = new Set<keyof FactRegistry>([...collectorProvidedFacts, ...activeEnricherProvidedFacts]);
+
+		const missingLines: string[] = [];
+		for (const classifier of activeClassifiers) {
+			for (const key of classifier.needFacts) {
+				if (!collectorProvidedFacts.has(key)) {
+					missingLines.push(
+						`  - Classifier "${classifier.id}" requires "${String(key)}" (no registered collector provides it)`,
+					);
+				}
+			}
+		}
+		for (const enricher of activeEnrichers) {
+			for (const key of enricher.needFacts) {
+				if (!collectorProvidedFacts.has(key)) {
+					missingLines.push(
+						`  - Enricher "${enricher.id}" requires "${String(key)}" (no registered collector provides it)`,
+					);
+				}
+			}
+		}
+		for (const rule of this.rules) {
+			for (const key of rule.needFacts) {
+				if (!ruleAllowedFacts.has(key)) {
+					missingLines.push(
+						`  - Rule "${rule.id}" requires "${String(key)}" (no registered collector or enricher provides it)`,
+					);
+				}
+			}
+		}
+
+		if (missingLines.length > 0) {
+			throw new Error(`Missing required facts before execution:\n${missingLines.join('\n')}`);
+		}
+
+		const warnings: string[] = [];
+		for (const classifier of skippedClassifiers) {
+			warnings.push(this.formatSkipWarning('Classifier', classifier, collectorProvidedFacts));
+		}
+		for (const enricher of skippedEnrichers) {
+			warnings.push(this.formatSkipWarning('Enricher', enricher, collectorProvidedFacts));
+		}
+		for (const enricher of activeEnrichers) {
+			const missingOptional = (enricher.optionalNeedFacts ?? []).filter((key) => !allClassifierProvidedFacts.has(key));
+			if (missingOptional.length > 0) {
+				warnings.push(
+					`Enricher "${enricher.id}" declares optional facts (${missingOptional.map(String).join(', ')}) that no registered classifier provides; running without classifier pre-filtering.`,
+				);
+			}
+		}
+
+		const requiredFactKeys = new Set<keyof FactRegistry>([
+			...ruleNeededFacts,
+			...activeClassifiers.flatMap((classifier) => classifier.needFacts),
+			...activeEnrichers.flatMap((enricher) => enricher.needFacts),
+		]);
+
+		return { activeClassifiers, activeEnrichers, warnings, requiredFactKeys };
+	}
+
+	private formatSkipWarning(
+		kind: 'Classifier' | 'Enricher',
+		component: {
+			readonly id: string;
+			readonly needFacts: readonly (keyof FactRegistry)[];
+			readonly provideFacts: readonly (keyof FactRegistry)[];
+		},
+		collectorProvidedFacts: Set<keyof FactRegistry>,
+	): string {
+		const providedList = component.provideFacts.map(String).join(', ');
+		const missing = component.needFacts.filter((key) => !collectorProvidedFacts.has(key));
+		const baseMessage = `${kind} "${component.id}" was skipped because no registered rule consumes its facts (${providedList}).`;
+		if (missing.length === 0) {
+			return baseMessage;
+		}
+		return `${baseMessage} Note: its required facts (${missing.map(String).join(', ')}) are not provided by any registered collector, so pre-check would fail if a rule consumed it.`;
 	}
 
 	private buildEnricherInput(
 		enricher: StoredEnricher,
-		facts: Partial<FactRegistry>,
+		collectorFacts: Partial<FactRegistry>,
+		classifierFacts: Partial<FactRegistry>,
 	): Partial<FactRegistry> | undefined {
-		const presentOptionalKeys = (enricher.optionalNeedFacts ?? []).filter((key) => key in facts);
+		const presentOptionalKeys = (enricher.optionalNeedFacts ?? []).filter((key) => key in classifierFacts);
 		if (enricher.needFacts.length === 0 && presentOptionalKeys.length === 0) {
 			return undefined;
 		}
-		const inputKeys = [...enricher.needFacts, ...presentOptionalKeys];
-		return Object.fromEntries(inputKeys.map((key) => [key, facts[key]]));
+		return Object.fromEntries([
+			...enricher.needFacts.map((key) => [key, collectorFacts[key]]),
+			...presentOptionalKeys.map((key) => [key, classifierFacts[key]]),
+		]);
 	}
 
 	private deduplicateFindingsByFingerprint(findings: Finding[]): Finding[] {

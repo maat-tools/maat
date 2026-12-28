@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Artifact, Collector, Enricher, FactRegistry, Rule, RuleOutput } from '@maat-tools/contracts';
+import type { Artifact, Classifier, Collector, Enricher, FactRegistry, Rule, RuleOutput } from '@maat-tools/contracts';
 import { makeCollector, makeKernel, makeRule } from '@maat-tools/testing';
 import { Kernel } from './index';
 
@@ -38,10 +38,11 @@ describe('Kernel.run', () => {
 		expect(findings).toEqual([]);
 	});
 
-	test('rules without collectors → empty findings', async () => {
+	test('rules without collectors reject in pre-check before execution', async () => {
 		const kernel = new Kernel().registerRule(makeRule());
-		const { findings } = await kernel.run();
-		expect(findings).toEqual([]);
+		await expect(kernel.run()).rejects.toThrow(
+			'Missing required facts before execution:\n  - Rule "rule@v1" requires "testFacts" (no registered collector or enricher provides it)',
+		);
 	});
 
 	test('collector provides facts and rule consumes them → findings produced', async () => {
@@ -51,10 +52,21 @@ describe('Kernel.run', () => {
 		expect(findings[0]?.ruleId).toBe('rule@v1');
 	});
 
-	test('rule needing a fact that was not collected → skipped, no findings', async () => {
-		const kernel = new Kernel().registerRule(makeRule());
-		const { findings } = await kernel.run();
-		expect(findings).toEqual([]);
+	test('pre-check rejects before calling any collector when a rule fact is not provided', async () => {
+		let collectCalled = false;
+		const collector: Collector<'otherFacts'> = {
+			id: 'other-collector',
+			provideFacts: ['otherFacts'] as const,
+			collect: async () => {
+				collectCalled = true;
+				return { otherFacts: ['x'] };
+			},
+		};
+		const kernel = new Kernel().registerCollector(collector).registerRule(makeRule());
+		await expect(kernel.run()).rejects.toThrow(
+			'Missing required facts before execution:\n  - Rule "rule@v1" requires "testFacts" (no registered collector or enricher provides it)',
+		);
+		expect(collectCalled).toBe(false);
 	});
 
 	test('two collectors providing the same array fact key → arrays merged in registration order', async () => {
@@ -430,7 +442,7 @@ describe('Kernel.run — smart collector fact selection', () => {
 		expect(seenKeys[0]?.sort()).toEqual(['requiredFactA', 'requiredFactB']);
 	});
 
-	test('passes enricher needFacts as requiredFactKeys to collectors', async () => {
+	test('passes active enricher needFacts as requiredFactKeys to collectors', async () => {
 		const { collector, seenKeys } = makeObservingCollector('observing', ['requiredFactA', 'testFacts']);
 		const enricher: Enricher<'requiredFactA', 'enrichedFacts'> = {
 			id: 'needs-a',
@@ -441,12 +453,17 @@ describe('Kernel.run — smart collector fact selection', () => {
 			}),
 		};
 
-		await new Kernel().registerCollector(collector).registerEnricher(enricher).registerRule(makeRule()).run();
+		await new Kernel()
+			.registerCollector(collector)
+			.registerEnricher(enricher)
+			.registerRule(makeRule())
+			.registerRule(makeRuleNeeding('rule-enriched@v1', ['enrichedFacts']))
+			.run();
 
-		expect(seenKeys[0]?.sort()).toEqual(['requiredFactA', 'testFacts']);
+		expect(seenKeys[0]?.sort()).toEqual(['enrichedFacts', 'requiredFactA', 'testFacts']);
 	});
 
-	test('passes union of rule and enricher needFacts to collectors', async () => {
+	test('passes union of rule and active enricher needFacts to collectors', async () => {
 		const { collector, seenKeys } = makeObservingCollector('observing', ['requiredFactA', 'requiredFactB']);
 		const enricher: Enricher<'requiredFactA', 'enrichedFacts'> = {
 			id: 'needs-a',
@@ -461,13 +478,135 @@ describe('Kernel.run — smart collector fact selection', () => {
 			.registerCollector(collector)
 			.registerEnricher(enricher)
 			.registerRule(makeRuleNeeding('rule-b@v1', ['requiredFactB']))
+			.registerRule(makeRuleNeeding('rule-enriched@v1', ['enrichedFacts']))
 			.run();
 
-		expect(seenKeys[0]?.sort()).toEqual(['requiredFactA', 'requiredFactB']);
+		expect(seenKeys[0]?.sort()).toEqual(['enrichedFacts', 'requiredFactA', 'requiredFactB']);
+	});
+
+	test('skips unconsumed enricher and classifier with warnings and omits their exclusive needFacts', async () => {
+		let enrichCalled = false;
+		let classifyCalled = false;
+		const { collector, seenKeys } = makeObservingCollector('observing', [
+			'requiredFactA',
+			'requiredFactB',
+			'testFacts',
+		]);
+		const unconsumedEnricher: Enricher<'requiredFactA', 'enrichedFacts'> = {
+			id: 'unused-enricher',
+			needFacts: ['requiredFactA'] as const,
+			provideFacts: ['enrichedFacts'] as const,
+			enrich: async () => {
+				enrichCalled = true;
+				return { facts: { enrichedFacts: ['e'] } };
+			},
+		};
+		const unconsumedClassifier: Classifier<'requiredFactB', 'otherFacts'> = {
+			id: 'unused-classifier',
+			needFacts: ['requiredFactB'] as const,
+			provideFacts: ['otherFacts'] as const,
+			classify: async () => {
+				classifyCalled = true;
+				return { facts: { otherFacts: ['c'] } };
+			},
+		};
+
+		const { warnings } = await new Kernel()
+			.registerCollector(collector)
+			.registerClassifier(unconsumedClassifier)
+			.registerEnricher(unconsumedEnricher)
+			.registerRule(makeRule())
+			.run();
+
+		expect(enrichCalled).toBe(false);
+		expect(classifyCalled).toBe(false);
+		expect(seenKeys[0]?.sort()).toEqual(['testFacts']);
+		expect(warnings).toEqual([
+			'Classifier "unused-classifier" was skipped because no registered rule consumes its facts (otherFacts).',
+			'Enricher "unused-enricher" was skipped because no registered rule consumes its facts (enrichedFacts).',
+		]);
+	});
+
+	test('appends missing-facts note when skipped enricher or classifier also lacks required collector facts', async () => {
+		const { collector, seenKeys } = makeObservingCollector('observing', ['testFacts']);
+		const unconsumedEnricher: Enricher<'requiredFactA', 'enrichedFacts'> = {
+			id: 'unused-enricher',
+			needFacts: ['requiredFactA'] as const,
+			provideFacts: ['enrichedFacts'] as const,
+			enrich: async () => ({ facts: { enrichedFacts: ['e'] } }),
+		};
+		const unconsumedClassifier: Classifier<'requiredFactB', 'otherFacts'> = {
+			id: 'unused-classifier',
+			needFacts: ['requiredFactB'] as const,
+			provideFacts: ['otherFacts'] as const,
+			classify: async () => ({ facts: { otherFacts: ['c'] } }),
+		};
+
+		const { warnings } = await new Kernel()
+			.registerCollector(collector)
+			.registerClassifier(unconsumedClassifier)
+			.registerEnricher(unconsumedEnricher)
+			.registerRule(makeRule())
+			.run();
+
+		expect(seenKeys[0]?.sort()).toEqual(['testFacts']);
+		expect(warnings).toEqual([
+			'Classifier "unused-classifier" was skipped because no registered rule consumes its facts (otherFacts). Note: its required facts (requiredFactB) are not provided by any registered collector, so pre-check would fail if a rule consumed it.',
+			'Enricher "unused-enricher" was skipped because no registered rule consumes its facts (enrichedFacts). Note: its required facts (requiredFactA) are not provided by any registered collector, so pre-check would fail if a rule consumed it.',
+		]);
+	});
+
+	test('pre-check rejects before collectors when active enricher, classifier, or rule depends on disallowed or missing facts', async () => {
+		let collectCalled = false;
+		const collector: Collector<'testFacts'> = {
+			id: 'base-collector',
+			provideFacts: ['testFacts'] as const,
+			collect: async () => {
+				collectCalled = true;
+				return { testFacts: ['x'] };
+			},
+		};
+		const classifier: Classifier<'requiredFactB', 'otherFacts'> = {
+			id: 'needs-b-classifier',
+			needFacts: ['requiredFactB'] as const,
+			provideFacts: ['otherFacts'] as const,
+			classify: async () => ({ facts: { otherFacts: ['c'] } }),
+		};
+		const enricher: Enricher<'otherFacts', 'enrichedFacts', 'otherFacts'> = {
+			id: 'needs-classifier-enricher',
+			needFacts: ['otherFacts'] as const,
+			optionalNeedFacts: ['otherFacts'] as const,
+			provideFacts: ['enrichedFacts'] as const,
+			enrich: async () => ({ facts: { enrichedFacts: ['e'] } }),
+		};
+		const rule: Rule<'enrichedFacts' | 'otherFacts'> = {
+			instanceId: 'needs-both@v1',
+			id: 'needs-both@v1',
+			needFacts: ['enrichedFacts', 'otherFacts'] as const,
+			evaluate: () => ({ findings: [] }),
+			describeArtifact: (artifact) => ({ value: String(artifact.data) }),
+		};
+
+		await expect(
+			new Kernel()
+				.registerCollector(collector)
+				.registerClassifier(classifier)
+				.registerEnricher(enricher)
+				.registerRule(rule)
+				.run(),
+		).rejects.toThrow(
+			[
+				'Missing required facts before execution:',
+				'  - Classifier "needs-b-classifier" requires "requiredFactB" (no registered collector provides it)',
+				'  - Enricher "needs-classifier-enricher" requires "otherFacts" (no registered collector provides it)',
+				'  - Rule "needs-both@v1" requires "otherFacts" (no registered collector or enricher provides it)',
+			].join('\n'),
+		);
+		expect(collectCalled).toBe(false);
 	});
 
 	test('requiredFactKeys contains rule needFacts regardless of which collector provides them', async () => {
-		const { collector, seenKeys } = makeObservingCollector('observing', ['requiredFactA']);
+		const { collector, seenKeys } = makeObservingCollector('observing', ['requiredFactA', 'testFacts']);
 		const rule: Rule<'testFacts'> = {
 			instanceId: 'needs-test@v1',
 			id: 'needs-test@v1',
@@ -514,8 +653,11 @@ describe('Kernel.run — smart collector fact selection', () => {
 			describeArtifact: (artifact) => ({ value: String(artifact.data) }),
 		};
 
-		await new Kernel().registerCollector(collector).registerRule(rule).run();
-		// Should complete without findings and without the collector throwing.
+		await new Kernel()
+			.registerCollector(makeCollector(['x']))
+			.registerCollector(collector)
+			.registerRule(rule)
+			.run();
 		expect(true).toBe(true);
 	});
 
@@ -537,6 +679,7 @@ describe('Kernel.run — smart collector fact selection', () => {
 		const events: unknown[] = [];
 
 		await new Kernel()
+			.registerCollector(makeCollector(['x']))
 			.registerCollector(collector)
 			.registerRule(rule)
 			.run({ onProgress: (event) => events.push(event) });

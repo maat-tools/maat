@@ -67,10 +67,11 @@ describe('Kernel.run with enrichers', () => {
 		expect(findings[0]?.requiresVerification).toBe(true);
 	});
 
-	test('enricher is skipped when required facts are missing', async () => {
+	test('pre-check rejects when active enricher required facts are missing', async () => {
 		const kernel = new Kernel().registerEnricher(makeEnricher()).registerRule(makeRuleConsumingEnriched());
-		const { findings } = await kernel.run();
-		expect(findings).toEqual([]);
+		await expect(kernel.run()).rejects.toThrow(
+			'Missing required facts before execution:\n  - Enricher "test-enricher" requires "testFacts" (no registered collector provides it)',
+		);
 	});
 
 	test('enricher facts are merged into the global facts pool', async () => {
@@ -131,7 +132,7 @@ describe('Kernel.run with enrichers', () => {
 		const kernel = new Kernel()
 			.registerCollector(makeCollector(['x']))
 			.registerEnricher(failingEnricher)
-			.registerRule(makeRule());
+			.registerRule(makeRuleConsumingEnriched());
 		await expect(kernel.run()).rejects.toThrow('enrich failed');
 	});
 
@@ -198,7 +199,7 @@ describe('Kernel.run with enrichers', () => {
 		expect(seenOptions).toEqual([{ useCache: false }]);
 	});
 
-	test('enricher with optionalNeedFacts runs without classifier fact and receives only needFacts', async () => {
+	test('enricher with optionalNeedFacts runs without classifier fact, warns, and receives only needFacts', async () => {
 		let receivedFacts: Record<string, unknown> | undefined;
 		const enricher: Enricher<'testFacts', 'enrichedFacts', 'otherFacts'> = {
 			id: 'optional-enricher',
@@ -211,7 +212,7 @@ describe('Kernel.run with enrichers', () => {
 			},
 		};
 
-		const { findings } = await new Kernel()
+		const { findings, warnings } = await new Kernel()
 			.registerCollector(makeCollector(['a']))
 			.registerEnricher(enricher)
 			.registerRule(makeRuleConsumingEnriched())
@@ -220,9 +221,44 @@ describe('Kernel.run with enrichers', () => {
 		expect(receivedFacts).toEqual({ testFacts: ['a'] });
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.message).toBe('finding: a');
+		expect(warnings).toEqual([
+			'Enricher "optional-enricher" declares optional facts (otherFacts) that no registered classifier provides; running without classifier pre-filtering.',
+		]);
 	});
 
-	test('enricher with optionalNeedFacts receives both needFacts and classifier fact when produced', async () => {
+	test('enricher with optionalNeedFacts ignores collector facts with the same key and warns when no classifier provides it', async () => {
+		let receivedFacts: Record<string, unknown> | undefined;
+		const collector: Collector<'testFacts' | 'otherFacts'> = {
+			id: 'collector-with-other',
+			provideFacts: ['testFacts', 'otherFacts'] as const,
+			collect: async () => ({ testFacts: ['a'], otherFacts: ['from-collector'] }),
+		};
+		const enricher: Enricher<'testFacts', 'enrichedFacts', 'otherFacts'> = {
+			id: 'optional-enricher',
+			needFacts: ['testFacts'] as const,
+			optionalNeedFacts: ['otherFacts'] as const,
+			provideFacts: ['enrichedFacts'] as const,
+			enrich: async (facts) => {
+				receivedFacts = facts;
+				return { facts: { enrichedFacts: facts?.otherFacts ?? facts?.testFacts ?? [] } };
+			},
+		};
+
+		const { findings, warnings } = await new Kernel()
+			.registerCollector(collector)
+			.registerEnricher(enricher)
+			.registerRule(makeRuleConsumingEnriched())
+			.run();
+
+		expect(receivedFacts).toEqual({ testFacts: ['a'] });
+		expect(findings).toHaveLength(1);
+		expect(findings[0]?.message).toBe('finding: a');
+		expect(warnings).toEqual([
+			'Enricher "optional-enricher" declares optional facts (otherFacts) that no registered classifier provides; running without classifier pre-filtering.',
+		]);
+	});
+
+	test('enricher with optionalNeedFacts receives both needFacts and classifier fact when produced without warnings', async () => {
 		let receivedFacts: Record<string, unknown> | undefined;
 		const classifier: Classifier<'testFacts', 'otherFacts'> = {
 			id: 'test-classifier',
@@ -243,7 +279,7 @@ describe('Kernel.run with enrichers', () => {
 			},
 		};
 
-		const { findings } = await new Kernel()
+		const { findings, warnings } = await new Kernel()
 			.registerCollector(makeCollector(['a']))
 			.registerClassifier(classifier)
 			.registerEnricher(enricher)
@@ -254,6 +290,7 @@ describe('Kernel.run with enrichers', () => {
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.message).toBe('finding: classified:a');
 		expect(findings[0]?.requiresVerification).toBe(true);
+		expect(warnings).toEqual([]);
 	});
 });
 

@@ -480,7 +480,7 @@ async function seedLedger(events: LedgerEventInput[]): Promise<{ ledger: Ledger;
 	return { ledger, storage };
 }
 
-describe('Ledger v1.0 state machine', () => {
+describe('Ledger state machine', () => {
 	test('initialize validates pre-expiry BASELINED -> OBSERVED using input.timestamp and leaves ledger uninitialized', async () => {
 		const events: LedgerEvent[] = [
 			{

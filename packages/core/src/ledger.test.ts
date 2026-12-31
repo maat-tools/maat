@@ -314,6 +314,104 @@ describe('Ledger', () => {
 		await expect(brokenLedger.initialize()).rejects.toThrow('without a prior detection event');
 	});
 
+	test('appendMany leaves the ledger untouched when storage.appendMany rejects', async () => {
+		const storage = new InMemoryLedgerStorage();
+		storage.appendMany = async () => {
+			storage.appendManyCalls += 1;
+			throw new Error('disk full');
+		};
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+
+		await expect(ledger.appendMany([OBSERVED, OBSERVED_2])).rejects.toThrow('disk full');
+
+		expect(storage.appendManyCalls).toBe(1);
+		expect(await ledger.getFindingByFingerprint('fp1')).toBeNull();
+		expect(await ledger.getFindingByFingerprint('fp2')).toBeNull();
+		expect(await ledger.getAllFindingsState()).toEqual([]);
+	});
+
+	test('appendMany rejects intra-batch transitions on the same fingerprint without touching storage or state', async () => {
+		const storage = new InMemoryLedgerStorage();
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+
+		await expect(ledger.appendMany([OBSERVED, BASELINED, OBSERVED])).rejects.toThrow('invalid transition');
+
+		expect(storage.appendManyCalls).toBe(0);
+		expect(await ledger.getFindingByFingerprint('fp1')).toBeNull();
+	});
+
+	test('initialize reports an actionable error for an orphan transition and leaves no partial state on retry', async () => {
+		const detection: LedgerEvent = { ...OBSERVED, entryId: 'entry-1', runId: 'run-1' };
+		const orphan: LedgerEvent = {
+			entryId: 'entry-2',
+			runId: 'run-1',
+			type: FindingStatus.RESOLVED,
+			timestamp: '2026-01-02T00:00:00.000Z',
+			fingerprint: 'fp99',
+		};
+		const storage = new InMemoryLedgerStorage([detection, orphan]);
+		const ledger = new Ledger(storage);
+
+		await expect(ledger.initialize()).rejects.toThrow(
+			`invalid transition: cannot apply "${FindingStatus.RESOLVED}" to "fp99" without a prior detection event. ` +
+				'Check the ledger file for manual edits or a broken Git merge affecting "fp99", ' +
+				'and restore the missing detection event from Git history or remove the orphan line.',
+		);
+
+		storage.events.length = 0;
+		await ledger.initialize();
+
+		expect(await ledger.getAllFindingsState()).toEqual([]);
+	});
+
+	test('initialize folds 5,000 distinct fingerprints and applies later transitions', async () => {
+		const distinctFindings = 5000;
+		const resolvedFindings = 1000;
+		const detections: LedgerEvent[] = Array.from({ length: distinctFindings }, (_, index) => ({
+			...OBSERVED,
+			entryId: `entry-${index}`,
+			runId: 'run-1',
+			fingerprint: `fp-${index}`,
+		}));
+		const transitions: LedgerEvent[] = Array.from({ length: resolvedFindings }, (_, index) => ({
+			entryId: `entry-resolved-${index}`,
+			runId: 'run-2',
+			type: FindingStatus.RESOLVED,
+			timestamp: '2026-01-02T00:00:00.000Z',
+			fingerprint: `fp-${index}`,
+		}));
+		const ledger = new Ledger(new InMemoryLedgerStorage([...detections, ...transitions]));
+
+		await ledger.initialize();
+
+		const states = await ledger.getAllFindingsState();
+		const resolved = states.filter((state) => state.type === FindingStatus.RESOLVED);
+		const observed = states.filter((state) => state.type === FindingStatus.OBSERVED);
+		expect(states).toHaveLength(distinctFindings);
+		expect(resolved).toHaveLength(resolvedFindings);
+		expect(observed).toHaveLength(distinctFindings - resolvedFindings);
+		expect((await ledger.getFindingByFingerprint('fp-999'))?.type).toBe(FindingStatus.RESOLVED);
+		expect((await ledger.getFindingByFingerprint('fp-1000'))?.type).toBe(FindingStatus.OBSERVED);
+	});
+
+	test('append and appendMany report the same actionable orphan-transition error as initialize', async () => {
+		const storage = new InMemoryLedgerStorage();
+		const ledger = new Ledger(storage);
+		await ledger.initialize();
+		const expected =
+			`invalid transition: cannot apply "${FindingStatus.BASELINED}" to "fp1" without a prior detection event. ` +
+			'Check the ledger file for manual edits or a broken Git merge affecting "fp1", ' +
+			'and restore the missing detection event from Git history or remove the orphan line.';
+
+		await expect(ledger.append(BASELINED)).rejects.toThrow(expected);
+		await expect(ledger.appendMany([BASELINED])).rejects.toThrow(expected);
+
+		expect(storage.appendCalls).toBe(0);
+		expect(storage.appendManyCalls).toBe(0);
+	});
+
 	test('getAllEvents reads all raw events on demand from storage', async () => {
 		const storage = new InMemoryLedgerStorage();
 		const ledger = new Ledger(storage);

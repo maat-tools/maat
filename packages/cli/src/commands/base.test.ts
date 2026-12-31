@@ -20,16 +20,30 @@ class TestCommand extends MaatCommandBase {
 }
 
 function makeState(overrides: Partial<FindingState> & Pick<FindingState, 'fingerprint' | 'ruleId'>): FindingState {
+	const base = {
+		entryId: overrides.entryId ?? 'entry-1',
+		runId: overrides.runId ?? 'run-1',
+		timestamp: overrides.timestamp ?? '2026-01-01T00:00:00.000Z',
+		fingerprint: overrides.fingerprint,
+		type: overrides.type ?? FindingStatus.OBSERVED,
+		ruleId: overrides.ruleId,
+		instanceId: overrides.instanceId ?? overrides.ruleId,
+		message: overrides.message ?? 'finding message',
+		artifacts: overrides.artifacts ?? [],
+		...(overrides.reason !== undefined ? { reason: overrides.reason } : {}),
+		...(overrides.expiresAt !== undefined ? { expiresAt: overrides.expiresAt } : {}),
+	};
+	if (overrides.requiresVerification) {
+		return {
+			...base,
+			requiresVerification: true,
+			codeHash: overrides.codeHash ?? 'hash-1',
+		};
+	}
 	return {
-		entryId: 'entry-1',
-		runId: 'run-1',
-		timestamp: '2026-01-01T00:00:00.000Z',
-		type: FindingStatus.OBSERVED,
-		instanceId: overrides.ruleId,
-		message: 'finding message',
-		artifacts: [],
+		...base,
 		requiresVerification: false,
-		...overrides,
+		...(overrides.codeHash !== undefined ? { codeHash: overrides.codeHash } : {}),
 	};
 }
 

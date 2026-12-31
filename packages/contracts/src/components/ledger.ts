@@ -45,6 +45,7 @@ export type FindingObservedEvent =
 	| (LedgerEntryBase &
 			FindingDetectionPayload & {
 				readonly type: typeof FindingStatus.OBSERVED;
+				readonly requiresVerification: false;
 				readonly reason?: string;
 			})
 	| (LedgerEntryBase & {
@@ -68,6 +69,7 @@ export type FindingCandidateEvent =
 			FindingDetectionPayload & {
 				readonly type: typeof FindingStatus.CANDIDATE;
 				readonly requiresVerification: true;
+				readonly codeHash: string;
 				readonly reason?: string;
 			})
 	| (LedgerEntryBase & {
@@ -91,12 +93,25 @@ export type LedgerEvent = FindingEvent;
 
 export type LedgerEventInput = WithoutEntryId<LedgerEvent>;
 
-export type FindingState = LedgerEntryBase &
-	FindingDetectionPayload & {
-		readonly type: FindingStatus;
-		readonly reason?: string;
-		readonly expiresAt?: string;
-	};
+type FindingStateBase = LedgerEntryBase & {
+	readonly type: FindingStatus;
+	readonly ruleId: string;
+	readonly instanceId: string;
+	readonly message: string;
+	readonly artifacts: readonly Artifact[];
+	readonly reason?: string;
+	readonly expiresAt?: string;
+};
+
+export type FindingState =
+	| (FindingStateBase & {
+			readonly requiresVerification: true;
+			readonly codeHash: string;
+	  })
+	| (FindingStateBase & {
+			readonly requiresVerification: false;
+			readonly codeHash?: string;
+	  });
 
 export interface LedgerStorage {
 	initialize?(): Promise<void>;

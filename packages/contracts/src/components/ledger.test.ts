@@ -115,6 +115,8 @@ describe('lean ledger event contracts', () => {
 		const state: FindingState = {
 			...base,
 			...detection,
+			requiresVerification: true,
+			codeHash: 'hash-1',
 			type: FindingStatus.BASELINED,
 			expiresAt: '2026-02-01T00:00:00.000Z',
 			reason: 'accepted temporarily',

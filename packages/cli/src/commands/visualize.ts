@@ -30,14 +30,21 @@ function classify(record: FindingState): Group {
 }
 
 function toFinding(record: FindingState): Finding {
-	return {
+	const base = {
 		ruleId: record.ruleId,
 		instanceId: record.instanceId,
 		message: record.message,
 		fingerprint: record.fingerprint,
 		artifacts: [...record.artifacts],
-		...(record.type === FindingStatus.CANDIDATE ? { requiresVerification: true } : {}),
 	};
+	if (record.type === FindingStatus.CANDIDATE && record.requiresVerification) {
+		return {
+			...base,
+			requiresVerification: true,
+			codeHash: record.codeHash,
+		};
+	}
+	return base;
 }
 
 export class Visualize extends MaatCommandBase implements MaatCommand {

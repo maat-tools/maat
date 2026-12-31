@@ -37,6 +37,7 @@ const VERIFY_FINDING: RuleOutput = {
 	ruleIdentifier: { id: 'verify-finding' },
 	message: 'finding that needs verification',
 	artifacts: [],
+	codeHash: 'verify-hash',
 };
 
 const STRICT_CONFIG: MaatConfig = {
@@ -245,7 +246,7 @@ describe('Check command with ledger reconciliation', () => {
 		expect(afterSecond).toHaveLength(afterFirst.length);
 	});
 
-	test('auto-resolves observed and candidate findings that disappear', async () => {
+	test('auto-resolves observed findings that disappear while keeping candidate findings', async () => {
 		const observedFp = await scenarioObserved(ledgerHarness, FINDING_A);
 		const candidateFp = await scenarioCandidate(ledgerHarness, VERIFY_FINDING);
 
@@ -257,7 +258,7 @@ describe('Check command with ledger reconciliation', () => {
 
 		exitCapture.assertNotExited();
 		expect((await ledgerHarness.ledger.getFindingByFingerprint(observedFp))?.type).toBe(FindingStatus.RESOLVED);
-		expect((await ledgerHarness.ledger.getFindingByFingerprint(candidateFp))?.type).toBe(FindingStatus.RESOLVED);
+		expect((await ledgerHarness.ledger.getFindingByFingerprint(candidateFp))?.type).toBe(FindingStatus.CANDIDATE);
 	});
 
 	test('reports regression with reason for resolved findings that reappear and re-observes them', async () => {
@@ -364,6 +365,11 @@ describe('Check command with ledger reconciliation', () => {
 		});
 		expect(await ledgerHarness.ledger.getAllEvents()).toHaveLength(afterFirst.length);
 
+		await ledgerHarness.ledger.append({
+			type: FindingStatus.OBSERVED,
+			timestamp: new Date().toISOString(),
+			fingerprint: fp,
+		});
 		await ledgerHarness.ledger.append({
 			type: FindingStatus.RESOLVED,
 			timestamp: new Date().toISOString(),

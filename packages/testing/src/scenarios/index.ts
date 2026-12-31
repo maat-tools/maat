@@ -24,10 +24,13 @@ export async function scenarioObserved(
 
 export async function scenarioBaselined(harness: LedgerHarness, output: RuleOutput, daysFromNow = 30): Promise<string> {
 	const fingerprint = await scenarioObserved(harness, output);
-	const expiresAt = new Date(Date.now() + daysFromNow * 24 * 60 * 60 * 1000).toISOString();
+	const dayMs = 24 * 60 * 60 * 1000;
+	const expiresAt = new Date(Date.now() + daysFromNow * dayMs).toISOString();
+	const timestamp =
+		daysFromNow <= 0 ? new Date(Date.now() + (daysFromNow - 1) * dayMs).toISOString() : new Date().toISOString();
 	await harness.ledger.append({
 		type: FindingStatus.BASELINED,
-		timestamp: new Date().toISOString(),
+		timestamp,
 		fingerprint,
 		expiresAt: expiresAt,
 	});
@@ -56,6 +59,7 @@ export async function scenarioCandidate(harness: LedgerHarness, output: RuleOutp
 		message: output.message,
 		artifacts: output.artifacts,
 		requiresVerification: true,
+		codeHash: output.codeHash ?? 'test-code-hash',
 		...(reason !== undefined ? { reason } : {}),
 	});
 	return fingerprint;

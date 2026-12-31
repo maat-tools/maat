@@ -5,13 +5,21 @@ export type Artifact = {
 	data: unknown;
 };
 
-export type Finding = {
+type FindingBase = {
 	ruleId: string;
 	instanceId: string;
 	fingerprint: string;
 	message: string;
 	artifacts: Artifact[];
-	requiresVerification?: boolean;
 	severity?: FindingSeverity;
-	codeHash?: string;
 };
+
+export type Finding =
+	| (FindingBase & {
+			requiresVerification: true;
+			codeHash: string;
+	  })
+	| (FindingBase & {
+			requiresVerification?: false;
+			codeHash?: string;
+	  });

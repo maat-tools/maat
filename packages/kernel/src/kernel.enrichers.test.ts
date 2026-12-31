@@ -3,7 +3,7 @@ import type { Classifier, Collector, Enricher, Rule } from '@maat-tools/contract
 import { makeCollector, makeRule } from '@maat-tools/testing';
 import { Kernel } from './index';
 
-function makeRuleConsumingEnriched(id = 'rule-enriched@v1'): Rule<'enrichedFacts'> {
+function makeRuleConsumingEnriched(id = 'rule-enriched@v1', codeHash: string | null = 'hash-1'): Rule<'enrichedFacts'> {
 	return {
 		instanceId: id,
 		id,
@@ -14,6 +14,7 @@ function makeRuleConsumingEnriched(id = 'rule-enriched@v1'): Rule<'enrichedFacts
 				ruleIdentifier: { value, i },
 				message: `finding: ${value}`,
 				artifacts: [],
+				...(codeHash !== null ? { codeHash } : {}),
 			})),
 		}),
 		describeArtifact: (artifact) => ({ value: String(artifact.data) }),
@@ -52,6 +53,7 @@ describe('Kernel.run with enrichers', () => {
 						ruleIdentifier: { count: testFacts.length + enrichedFacts.length },
 						message: 'mixed finding',
 						artifacts: [],
+						codeHash: 'mixed-hash',
 					},
 				],
 			}),
@@ -291,6 +293,20 @@ describe('Kernel.run with enrichers', () => {
 		expect(findings[0]?.message).toBe('finding: classified:a');
 		expect(findings[0]?.requiresVerification).toBe(true);
 		expect(warnings).toEqual([]);
+	});
+
+	test('throws when a probabilistic finding omits or blanks codeHash', async () => {
+		const missingKernel = new Kernel()
+			.registerCollector(makeCollector(['x']))
+			.registerEnricher(makeEnricher())
+			.registerRule(makeRuleConsumingEnriched('rule-missing@v1', null));
+		await expect(missingKernel.run()).rejects.toThrow(/rule-missing@v1.*[a-f0-9]{64}/);
+
+		const blankKernel = new Kernel()
+			.registerCollector(makeCollector(['x']))
+			.registerEnricher(makeEnricher())
+			.registerRule(makeRuleConsumingEnriched('rule-blank@v1', '   '));
+		await expect(blankKernel.run()).rejects.toThrow(/rule-blank@v1.*[a-f0-9]{64}/);
 	});
 });
 

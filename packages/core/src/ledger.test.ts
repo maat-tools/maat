@@ -45,7 +45,10 @@ class InMemoryLedgerStorage implements LedgerStorage {
 }
 
 const OBSERVED: Omit<LedgerEntryBase, 'entryId' | 'runId'> &
-	FindingDetectionPayload & { readonly type: typeof FindingStatus.OBSERVED } = {
+	FindingDetectionPayload & {
+		readonly type: typeof FindingStatus.OBSERVED;
+		readonly requiresVerification: false;
+	} = {
 	type: FindingStatus.OBSERVED,
 	timestamp: '2026-01-01T00:00:00.000Z',
 	fingerprint: 'fp1',
@@ -115,7 +118,7 @@ describe('Ledger', () => {
 
 		await ledger.append(OBSERVED);
 		await ledger.append({ ...BASELINED, expiresAt: PAST_EXPIRY });
-		await ledger.append(OBSERVED);
+		await ledger.append({ ...OBSERVED, timestamp: new Date().toISOString() });
 
 		expect((await ledger.getFindingByFingerprint('fp1'))?.type).toBe(FindingStatus.OBSERVED);
 	});
@@ -195,6 +198,13 @@ describe('Ledger', () => {
 			requiresVerification: true,
 			codeHash: 'hash-123',
 		};
+		const confirmEvent: LedgerEvent = {
+			entryId: 'entry-confirm',
+			runId: 'run-1',
+			type: FindingStatus.OBSERVED,
+			timestamp: '2026-01-01T12:00:00.000Z',
+			fingerprint: 'fp-candidate',
+		};
 		const leanBaselinedEvent: LedgerEvent = {
 			entryId: 'entry-2',
 			runId: 'run-2',
@@ -204,7 +214,7 @@ describe('Ledger', () => {
 			expiresAt: FUTURE_EXPIRY,
 			reason: 'accepted for 30 days',
 		};
-		const storage = new InMemoryLedgerStorage([candidateEvent, leanBaselinedEvent]);
+		const storage = new InMemoryLedgerStorage([candidateEvent, confirmEvent, leanBaselinedEvent]);
 		const ledger = new Ledger(storage);
 		await ledger.initialize();
 
@@ -425,5 +435,644 @@ describe('Ledger', () => {
 		expect(storage.readAllCalls).toBe(2);
 		expect(events).toHaveLength(2);
 		expect(events.map((event) => event.type)).toEqual([FindingStatus.OBSERVED, FindingStatus.BASELINED]);
+	});
+});
+
+const PROB_CANDIDATE_1: LedgerEventInput = {
+	type: FindingStatus.CANDIDATE,
+	timestamp: '2026-01-01T00:00:00.000Z',
+	fingerprint: 'fp-1',
+	ruleId: 'rule@v1',
+	instanceId: 'rule@v1',
+	message: 'probabilistic finding v1',
+	artifacts: [],
+	requiresVerification: true,
+	codeHash: 'hash-1',
+};
+
+const PROB_CANDIDATE_2: LedgerEventInput = {
+	...PROB_CANDIDATE_1,
+	timestamp: '2026-01-10T00:00:00.000Z',
+	message: 'probabilistic finding v2',
+	codeHash: 'hash-2',
+};
+
+const DET_OBSERVED_1: LedgerEventInput = {
+	type: FindingStatus.OBSERVED,
+	timestamp: '2026-01-01T00:00:00.000Z',
+	fingerprint: 'fp-1',
+	ruleId: 'rule@v1',
+	instanceId: 'rule@v1',
+	message: 'deterministic finding',
+	artifacts: [],
+	requiresVerification: false,
+};
+
+async function seedLedger(events: LedgerEventInput[]): Promise<{ ledger: Ledger; storage: InMemoryLedgerStorage }> {
+	const storage = new InMemoryLedgerStorage();
+	const ledger = new Ledger(storage);
+	await ledger.initialize();
+	for (const event of events) {
+		await ledger.append(event);
+	}
+	storage.appendCalls = 0;
+	storage.appendManyCalls = 0;
+	return { ledger, storage };
+}
+
+describe('Ledger state machine', () => {
+	test('initialize validates pre-expiry BASELINED -> OBSERVED using input.timestamp and leaves ledger uninitialized', async () => {
+		const events: LedgerEvent[] = [
+			{
+				entryId: 'e1',
+				runId: 'r1',
+				type: FindingStatus.OBSERVED,
+				timestamp: '2026-01-01T00:00:00.000Z',
+				fingerprint: 'fp-1',
+				ruleId: 'rule@v1',
+				instanceId: 'rule@v1',
+				message: 'det',
+				artifacts: [],
+				requiresVerification: false,
+			},
+			{
+				entryId: 'e2',
+				runId: 'r1',
+				type: FindingStatus.BASELINED,
+				timestamp: '2026-01-02T00:00:00.000Z',
+				fingerprint: 'fp-1',
+				expiresAt: '2026-01-10T00:00:00.000Z',
+			},
+			{
+				entryId: 'e3',
+				runId: 'r1',
+				type: FindingStatus.OBSERVED,
+				timestamp: '2026-01-05T00:00:00.000Z',
+				fingerprint: 'fp-1',
+				ruleId: 'rule@v1',
+				instanceId: 'rule@v1',
+				message: 'det',
+				artifacts: [],
+				requiresVerification: false,
+			},
+		];
+		const ledger = new Ledger(new InMemoryLedgerStorage(events));
+
+		await expect(ledger.initialize()).rejects.toThrow('invalid transition');
+		await expect(ledger.getAllFindingsState()).rejects.toThrow('not initialized');
+	});
+
+	test('rejects all forbidden transitions across all states without calling storage or mutating cache', async () => {
+		const cases: { label: string; seed: LedgerEventInput[]; forbidden: LedgerEventInput }[] = [
+			{
+				label: 'undefined -> lean OBSERVED',
+				seed: [],
+				forbidden: { type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'undefined -> lean CANDIDATE',
+				seed: [],
+				forbidden: { type: FindingStatus.CANDIDATE, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'CANDIDATE -> RESOLVED',
+				seed: [PROB_CANDIDATE_1],
+				forbidden: { type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'CANDIDATE -> BASELINED',
+				seed: [PROB_CANDIDATE_1],
+				forbidden: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-02T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: '2026-02-01T00:00:00.000Z',
+				},
+			},
+			{
+				label: 'CANDIDATE -> same codeHash CANDIDATE',
+				seed: [PROB_CANDIDATE_1],
+				forbidden: { ...PROB_CANDIDATE_1, timestamp: '2026-01-02T00:00:00.000Z' },
+			},
+			{
+				label: 'CANDIDATE -> lean CANDIDATE',
+				seed: [PROB_CANDIDATE_1],
+				forbidden: { type: FindingStatus.CANDIDATE, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'CANDIDATE -> detection OBSERVED',
+				seed: [PROB_CANDIDATE_1],
+				forbidden: { ...DET_OBSERVED_1, timestamp: '2026-01-02T00:00:00.000Z' },
+			},
+			{
+				label: 'OBSERVED -> OBSERVED',
+				seed: [DET_OBSERVED_1],
+				forbidden: { ...DET_OBSERVED_1, timestamp: '2026-01-02T00:00:00.000Z' },
+			},
+			{
+				label: 'OBSERVED -> lean OBSERVED',
+				seed: [DET_OBSERVED_1],
+				forbidden: { type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'OBSERVED (det) -> CANDIDATE',
+				seed: [DET_OBSERVED_1],
+				forbidden: { ...PROB_CANDIDATE_2, timestamp: '2026-01-02T00:00:00.000Z' },
+			},
+			{
+				label: 'OBSERVED (prob) -> same codeHash CANDIDATE',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { ...PROB_CANDIDATE_1, timestamp: '2026-01-03T00:00:00.000Z' },
+			},
+			{
+				label: 'OBSERVED (prob) -> lean CANDIDATE',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { type: FindingStatus.CANDIDATE, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'active BASELINED -> OBSERVED',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-02-01T00:00:00.000Z',
+					},
+				],
+				forbidden: { ...DET_OBSERVED_1, timestamp: '2026-01-15T00:00:00.000Z' },
+			},
+			{
+				label: 'active BASELINED -> BASELINED',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-02-01T00:00:00.000Z',
+					},
+				],
+				forbidden: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-15T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: '2026-03-01T00:00:00.000Z',
+				},
+			},
+			{
+				label: 'active BASELINED (det) -> CANDIDATE',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-02-01T00:00:00.000Z',
+					},
+				],
+				forbidden: { ...PROB_CANDIDATE_2, timestamp: '2026-01-15T00:00:00.000Z' },
+			},
+			{
+				label: 'active BASELINED (prob) -> same codeHash CANDIDATE',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-03T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-02-01T00:00:00.000Z',
+					},
+				],
+				forbidden: { ...PROB_CANDIDATE_1, timestamp: '2026-01-15T00:00:00.000Z' },
+			},
+			{
+				label: 'expired BASELINED (det) -> CANDIDATE',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-01-10T00:00:00.000Z',
+					},
+				],
+				forbidden: { ...PROB_CANDIDATE_2, timestamp: '2026-01-15T00:00:00.000Z' },
+			},
+			{
+				label: 'expired BASELINED (prob) -> same codeHash CANDIDATE',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-03T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-01-10T00:00:00.000Z',
+					},
+				],
+				forbidden: { ...PROB_CANDIDATE_1, timestamp: '2026-01-15T00:00:00.000Z' },
+			},
+			{
+				label: 'RESOLVED -> BASELINED',
+				seed: [
+					DET_OBSERVED_1,
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-03T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: '2026-02-01T00:00:00.000Z',
+				},
+			},
+			{
+				label: 'RESOLVED -> REVOKED',
+				seed: [
+					DET_OBSERVED_1,
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: {
+					type: FindingStatus.REVOKED,
+					timestamp: '2026-01-03T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					reason: 'no',
+				},
+			},
+			{
+				label: 'RESOLVED -> RESOLVED',
+				seed: [
+					DET_OBSERVED_1,
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { type: FindingStatus.RESOLVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'RESOLVED (det) -> lean OBSERVED',
+				seed: [
+					DET_OBSERVED_1,
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { type: FindingStatus.OBSERVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'RESOLVED (det) -> detection CANDIDATE',
+				seed: [
+					DET_OBSERVED_1,
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { ...PROB_CANDIDATE_1, timestamp: '2026-01-03T00:00:00.000Z' },
+			},
+			{
+				label: 'RESOLVED (prob) -> lean CANDIDATE',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { type: FindingStatus.CANDIDATE, timestamp: '2026-01-04T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'RESOLVED (prob) -> detection OBSERVED',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+					{ type: FindingStatus.RESOLVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+				forbidden: { ...DET_OBSERVED_1, timestamp: '2026-01-04T00:00:00.000Z' },
+			},
+			{
+				label: 'REVOKED -> BASELINED',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-03T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: '2026-02-01T00:00:00.000Z',
+				},
+			},
+			{
+				label: 'REVOKED -> RESOLVED',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: { type: FindingStatus.RESOLVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'REVOKED -> REVOKED',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: {
+					type: FindingStatus.REVOKED,
+					timestamp: '2026-01-03T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					reason: 'again',
+				},
+			},
+			{
+				label: 'REVOKED (det) -> detection OBSERVED',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: { ...DET_OBSERVED_1, timestamp: '2026-01-03T00:00:00.000Z' },
+			},
+			{
+				label: 'REVOKED (det) -> lean CANDIDATE',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: { type: FindingStatus.CANDIDATE, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'REVOKED (det) -> detection CANDIDATE',
+				seed: [
+					DET_OBSERVED_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: { ...PROB_CANDIDATE_2, timestamp: '2026-01-03T00:00:00.000Z' },
+			},
+			{
+				label: 'REVOKED (prob) -> lean OBSERVED',
+				seed: [
+					PROB_CANDIDATE_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: { type: FindingStatus.OBSERVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+			},
+			{
+				label: 'REVOKED (prob) -> same codeHash CANDIDATE',
+				seed: [
+					PROB_CANDIDATE_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+				forbidden: { ...PROB_CANDIDATE_1, timestamp: '2026-01-03T00:00:00.000Z' },
+			},
+		];
+
+		for (const { label, seed, forbidden } of cases) {
+			const { ledger, storage } = await seedLedger(seed);
+			const stateBefore = await ledger.getFindingByFingerprint('fp-1');
+
+			await expect(ledger.append(forbidden), label).rejects.toThrow('invalid transition');
+			await expect(ledger.appendMany([forbidden]), label).rejects.toThrow('invalid transition');
+			expect(storage.appendCalls, label).toBe(0);
+			expect(storage.appendManyCalls, label).toBe(0);
+			expect(await ledger.getFindingByFingerprint('fp-1'), label).toEqual(stateBefore);
+		}
+	});
+
+	test('allows CANDIDATE detection with changed codeHash from CANDIDATE, OBSERVED, active/expired BASELINED, and REVOKED', async () => {
+		const validSeeds: { label: string; seed: LedgerEventInput[] }[] = [
+			{ label: 'CANDIDATE', seed: [PROB_CANDIDATE_1] },
+			{
+				label: 'OBSERVED',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+				],
+			},
+			{
+				label: 'active BASELINED',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-03T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-02-01T00:00:00.000Z',
+					},
+				],
+			},
+			{
+				label: 'expired BASELINED',
+				seed: [
+					PROB_CANDIDATE_1,
+					{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+					{
+						type: FindingStatus.BASELINED,
+						timestamp: '2026-01-03T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						expiresAt: '2026-01-05T00:00:00.000Z',
+					},
+				],
+			},
+			{
+				label: 'REVOKED',
+				seed: [
+					PROB_CANDIDATE_1,
+					{
+						type: FindingStatus.REVOKED,
+						timestamp: '2026-01-02T00:00:00.000Z',
+						fingerprint: 'fp-1',
+						reason: 'false positive',
+					},
+				],
+			},
+		];
+
+		for (const { label, seed } of validSeeds) {
+			const { ledger } = await seedLedger(seed);
+			await ledger.append(PROB_CANDIDATE_2);
+			const state = await ledger.getFindingByFingerprint('fp-1');
+			expect(state?.type, label).toBe(FindingStatus.CANDIDATE);
+			expect(state?.codeHash, label).toBe('hash-2');
+			expect(state?.message, label).toBe('probabilistic finding v2');
+			expect(state?.expiresAt, label).toBeUndefined();
+		}
+	});
+
+	test('allows valid lifecycle transitions for expired BASELINED, RESOLVED, and REVOKED', async () => {
+		const expiredSeed: LedgerEventInput[] = [
+			DET_OBSERVED_1,
+			{
+				type: FindingStatus.BASELINED,
+				timestamp: '2026-01-02T00:00:00.000Z',
+				fingerprint: 'fp-1',
+				expiresAt: '2026-01-10T00:00:00.000Z',
+			},
+		];
+		const { ledger: reObserved } = await seedLedger(expiredSeed);
+		await reObserved.append({ ...DET_OBSERVED_1, timestamp: '2026-01-10T00:00:00.000Z' });
+		expect((await reObserved.getFindingByFingerprint('fp-1'))?.type).toBe(FindingStatus.OBSERVED);
+
+		const { ledger: reBaselined } = await seedLedger(expiredSeed);
+		await reBaselined.append({
+			type: FindingStatus.BASELINED,
+			timestamp: '2026-01-15T00:00:00.000Z',
+			fingerprint: 'fp-1',
+			expiresAt: '2026-02-15T00:00:00.000Z',
+		});
+		expect((await reBaselined.getFindingByFingerprint('fp-1'))?.expiresAt).toBe('2026-02-15T00:00:00.000Z');
+
+		const { ledger: resolvedDet } = await seedLedger([
+			DET_OBSERVED_1,
+			{ type: FindingStatus.RESOLVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+		]);
+		await resolvedDet.append({ ...DET_OBSERVED_1, timestamp: '2026-01-05T00:00:00.000Z' });
+		expect((await resolvedDet.getFindingByFingerprint('fp-1'))?.type).toBe(FindingStatus.OBSERVED);
+
+		const { ledger: resolvedProb } = await seedLedger([
+			PROB_CANDIDATE_1,
+			{ type: FindingStatus.OBSERVED, timestamp: '2026-01-02T00:00:00.000Z', fingerprint: 'fp-1' },
+			{ type: FindingStatus.RESOLVED, timestamp: '2026-01-03T00:00:00.000Z', fingerprint: 'fp-1' },
+		]);
+		await resolvedProb.append({ ...PROB_CANDIDATE_1, timestamp: '2026-01-05T00:00:00.000Z' });
+		expect((await resolvedProb.getFindingByFingerprint('fp-1'))?.type).toBe(FindingStatus.CANDIDATE);
+
+		const { ledger: reopenedDet } = await seedLedger([
+			DET_OBSERVED_1,
+			{
+				type: FindingStatus.REVOKED,
+				timestamp: '2026-01-02T00:00:00.000Z',
+				fingerprint: 'fp-1',
+				reason: 'false positive',
+			},
+		]);
+		await reopenedDet.append({
+			type: FindingStatus.OBSERVED,
+			timestamp: '2026-01-05T00:00:00.000Z',
+			fingerprint: 'fp-1',
+		});
+		expect((await reopenedDet.getFindingByFingerprint('fp-1'))?.type).toBe(FindingStatus.OBSERVED);
+	});
+
+	test('rejects invalid field invariants on append and initialize without writing to storage', async () => {
+		const invalidInputs: { label: string; seed: LedgerEventInput[]; input: LedgerEventInput }[] = [
+			{
+				label: 'invalid timestamp',
+				seed: [],
+				input: { ...DET_OBSERVED_1, timestamp: 'not-a-date' },
+			},
+			{
+				label: 'OBSERVED detection with requiresVerification true',
+				seed: [],
+				input: {
+					...DET_OBSERVED_1,
+					requiresVerification: true,
+				} as unknown as LedgerEventInput,
+			},
+			{
+				label: 'CANDIDATE detection with blank codeHash',
+				seed: [],
+				input: { ...PROB_CANDIDATE_1, codeHash: '   ' },
+			},
+			{
+				label: 'CANDIDATE detection with missing codeHash',
+				seed: [],
+				input: {
+					...PROB_CANDIDATE_1,
+					codeHash: undefined,
+				} as unknown as LedgerEventInput,
+			},
+			{
+				label: 'REVOKED with whitespace-only reason',
+				seed: [DET_OBSERVED_1],
+				input: {
+					type: FindingStatus.REVOKED,
+					timestamp: '2026-01-02T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					reason: '   ',
+				},
+			},
+			{
+				label: 'BASELINED with invalid expiresAt',
+				seed: [DET_OBSERVED_1],
+				input: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-02T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: 'invalid-date',
+				},
+			},
+			{
+				label: 'BASELINED with expiresAt equal to timestamp',
+				seed: [DET_OBSERVED_1],
+				input: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-02T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: '2026-01-02T00:00:00.000Z',
+				},
+			},
+			{
+				label: 'BASELINED with expiresAt before timestamp',
+				seed: [DET_OBSERVED_1],
+				input: {
+					type: FindingStatus.BASELINED,
+					timestamp: '2026-01-02T00:00:00.000Z',
+					fingerprint: 'fp-1',
+					expiresAt: '2026-01-01T00:00:00.000Z',
+				},
+			},
+		];
+
+		for (const { label, seed, input } of invalidInputs) {
+			const { ledger, storage } = await seedLedger(seed);
+			await expect(ledger.append(input), label).rejects.toThrow('invalid transition');
+			expect(storage.appendCalls, label).toBe(0);
+
+			const preloadedEvents: LedgerEvent[] = [
+				...seed.map((event, index) => ({ ...event, entryId: `seed-${index}`, runId: 'r1' })),
+				{ ...input, entryId: 'bad', runId: 'r2' },
+			];
+			const brokenLedger = new Ledger(new InMemoryLedgerStorage(preloadedEvents));
+			await expect(brokenLedger.initialize(), `${label} (initialize)`).rejects.toThrow('invalid transition');
+		}
 	});
 });

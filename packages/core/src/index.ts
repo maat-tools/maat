@@ -62,16 +62,6 @@ export function rule<K extends keyof RuleRegistry>(
 	return (options.length > 0 ? [id, options[0]] : id) as unknown as RuleEntry;
 }
 
-export type LedgerSnapshot = {
-	readonly lastEntryId: string | null;
-	readonly findings: Record<string, FindingState>;
-};
-
-const EMPTY_SNAPSHOT: LedgerSnapshot = {
-	lastEntryId: null,
-	findings: {},
-};
-
 type DetectionEvent = Extract<LedgerEvent, FindingDetectionPayload>;
 type DetectionEventInput = Extract<LedgerEventInput, FindingDetectionPayload>;
 
@@ -83,10 +73,18 @@ function hasDetectionPayloadInput(input: LedgerEventInput): input is DetectionEv
 	return 'ruleId' in input;
 }
 
+function orphanTransitionError(type: string, fingerprint: string): Error {
+	return new Error(
+		`invalid transition: cannot apply "${type}" to "${fingerprint}" without a prior detection event. ` +
+			`Check the ledger file for manual edits or a broken Git merge affecting "${fingerprint}", ` +
+			'and restore the missing detection event from Git history or remove the orphan line.',
+	);
+}
+
 export class Ledger {
 	private readonly runId = generateId();
 	private initialized = false;
-	private cache: LedgerSnapshot = EMPTY_SNAPSHOT;
+	private cache = new Map<string, FindingState>();
 
 	public constructor(private readonly storage: LedgerStorage) {}
 
@@ -96,19 +94,23 @@ export class Ledger {
 		}
 		await this.storage.initialize?.();
 		const events = await this.storage.readAll();
-		this.cache = events.reduce((snapshot, event) => this.foldEvent(snapshot, event), EMPTY_SNAPSHOT);
+		const folded = new Map<string, FindingState>();
+		for (const event of events) {
+			folded.set(event.fingerprint, this.materializeState(folded.get(event.fingerprint), event));
+		}
+		this.cache = folded;
 		this.initialized = true;
 	}
 
 	public async append(input: LedgerEventInput): Promise<void> {
 		this.assertInitialized();
 
-		const current = this.cache.findings[input.fingerprint];
+		const current = this.cache.get(input.fingerprint);
 		this.assertValidTransition(current, input);
 
 		const event = this.stampEvent(input);
 		await this.storage.append(event);
-		this.cache = this.foldEvent(this.cache, event);
+		this.cache.set(event.fingerprint, this.materializeState(current, event));
 	}
 
 	public async appendMany(inputs: readonly LedgerEventInput[]): Promise<void> {
@@ -118,25 +120,27 @@ export class Ledger {
 			return;
 		}
 
-		let nextSnapshot = this.cache;
+		const staged = new Map<string, FindingState>();
 		const stampedEvents: LedgerEvent[] = [];
 
 		for (const input of inputs) {
-			const current = nextSnapshot.findings[input.fingerprint];
+			const current = staged.get(input.fingerprint) ?? this.cache.get(input.fingerprint);
 			this.assertValidTransition(current, input);
 
 			const event = this.stampEvent(input);
 			stampedEvents.push(event);
-			nextSnapshot = this.foldEvent(nextSnapshot, event);
+			staged.set(event.fingerprint, this.materializeState(current, event));
 		}
 
 		await this.storage.appendMany(stampedEvents);
-		this.cache = nextSnapshot;
+		for (const [fingerprint, state] of staged) {
+			this.cache.set(fingerprint, state);
+		}
 	}
 
 	public async getFindingByFingerprint(fingerprint: string): Promise<FindingState | null> {
 		this.assertInitialized();
-		return this.cache.findings[fingerprint] ?? null;
+		return this.cache.get(fingerprint) ?? null;
 	}
 
 	public async getNotBaselinedFindingsState(): Promise<FindingState[]> {
@@ -144,7 +148,7 @@ export class Ledger {
 
 		const now = Date.now();
 
-		return Object.values(this.cache.findings).filter(
+		return [...this.cache.values()].filter(
 			(finding) =>
 				finding.type === FindingStatus.OBSERVED ||
 				(finding.type === FindingStatus.BASELINED &&
@@ -155,7 +159,7 @@ export class Ledger {
 
 	public async getAllFindingsState(): Promise<FindingState[]> {
 		this.assertInitialized();
-		return Object.values(this.cache.findings);
+		return [...this.cache.values()];
 	}
 
 	public async getAllEvents(): Promise<LedgerEvent[]> {
@@ -176,9 +180,7 @@ export class Ledger {
 	private assertValidTransition(current: FindingState | undefined, input: LedgerEventInput): void {
 		if (current === undefined) {
 			if (!hasDetectionPayloadInput(input)) {
-				throw new Error(
-					`invalid transition: cannot apply "${input.type}" to "${input.fingerprint}" without a prior detection event`,
-				);
+				throw orphanTransitionError(input.type, input.fingerprint);
 			}
 			return;
 		}
@@ -196,14 +198,6 @@ export class Ledger {
 					`appending "${input.type}" would silently discard the baseline`,
 			);
 		}
-	}
-
-	private foldEvent(snapshot: LedgerSnapshot, event: LedgerEvent): LedgerSnapshot {
-		const nextState = this.materializeState(snapshot.findings[event.fingerprint], event);
-		return {
-			lastEntryId: event.entryId,
-			findings: { ...snapshot.findings, [event.fingerprint]: nextState },
-		};
 	}
 
 	private materializeState(prior: FindingState | undefined, event: LedgerEvent): FindingState {
@@ -225,9 +219,7 @@ export class Ledger {
 		}
 
 		if (!prior) {
-			throw new Error(
-				`invalid transition: cannot apply "${event.type}" to "${event.fingerprint}" without a prior detection event`,
-			);
+			throw orphanTransitionError(event.type, event.fingerprint);
 		}
 
 		return {

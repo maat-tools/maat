@@ -47,6 +47,7 @@ const rule = {
 				ruleIdentifier: { value },
 				message: `bundle: ${value}`,
 				artifacts: [],
+				codeHash: 'bundle-hash',
 			})),
 		};
 	},

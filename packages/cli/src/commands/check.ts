@@ -203,7 +203,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 			if (record.type === FindingStatus.REVOKED && currentFinding) {
 				revokedFingerprints.add(record.fingerprint);
 			}
-			if ((record.type === FindingStatus.OBSERVED || record.type === FindingStatus.CANDIDATE) && !currentFinding) {
+			if (record.type === FindingStatus.OBSERVED && !currentFinding) {
 				automaticallyResolvedFingerprints.add(record.fingerprint);
 			}
 		}
@@ -282,7 +282,7 @@ export class Check extends MaatCommandBase implements MaatCommand {
 						artifacts: finding.artifacts,
 						requiresVerification: true,
 						reason: 'This finding requires verification. Please review and verify it.',
-						...(finding.codeHash !== undefined ? { codeHash: finding.codeHash } : {}),
+						codeHash: finding.codeHash,
 					});
 					continue;
 				}

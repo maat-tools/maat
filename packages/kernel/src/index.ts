@@ -241,14 +241,31 @@ export class Kernel {
 				);
 
 				const result = findings.map(({ ruleIdentifier, ...rest }) => {
-					const finding: Finding = {
+					const fingerprint = generateFingerprint(rule.id, ruleIdentifier);
+					const base = {
 						message: rest.message,
 						ruleId: rule.id,
 						instanceId: rule.instanceId,
-						fingerprint: generateFingerprint(rule.id, ruleIdentifier),
-						requiresVerification: ruleNeedsVerification.length > 0,
+						fingerprint,
 						artifacts: rest.artifacts,
 						...(rest.severity !== undefined ? { severity: rest.severity } : {}),
+					};
+					if (ruleNeedsVerification.length > 0) {
+						if (typeof rest.codeHash !== 'string' || rest.codeHash.trim().length === 0) {
+							throw new Error(
+								`Probabilistic rule "${rule.id}" emitted finding "${fingerprint}" without a non-empty codeHash.`,
+							);
+						}
+						const finding: Finding = {
+							...base,
+							requiresVerification: true,
+							codeHash: rest.codeHash,
+						};
+						return finding;
+					}
+					const finding: Finding = {
+						...base,
+						requiresVerification: false,
 						...(rest.codeHash !== undefined ? { codeHash: rest.codeHash } : {}),
 					};
 					return finding;

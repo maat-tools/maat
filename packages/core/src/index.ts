@@ -81,6 +81,115 @@ function orphanTransitionError(type: string, fingerprint: string): Error {
 	);
 }
 
+function invalidTransitionError(details: { fingerprint: string; reason: string }): Error {
+	return new Error(`invalid transition: "${details.fingerprint}" — ${details.reason}`);
+}
+
+function parseTimestamp(value: string): number {
+	return typeof value === 'string' ? Date.parse(value) : Number.NaN;
+}
+
+function assertFieldInvariants(input: LedgerEventInput, timestampMs: number): void {
+	if (Number.isNaN(timestampMs)) {
+		throw invalidTransitionError({
+			fingerprint: input.fingerprint,
+			reason: `invalid timestamp "${input.timestamp}" for "${input.type}"`,
+		});
+	}
+
+	if (input.type === FindingStatus.REVOKED && (typeof input.reason !== 'string' || input.reason.trim().length === 0)) {
+		throw invalidTransitionError({
+			fingerprint: input.fingerprint,
+			reason: `"${FindingStatus.REVOKED}" requires a non-empty reason`,
+		});
+	}
+
+	if (input.type === FindingStatus.BASELINED) {
+		const expiresAtMs = parseTimestamp(input.expiresAt);
+		if (Number.isNaN(expiresAtMs) || expiresAtMs <= timestampMs) {
+			throw invalidTransitionError({
+				fingerprint: input.fingerprint,
+				reason: `"${FindingStatus.BASELINED}" expiresAt "${input.expiresAt}" must be a valid date after timestamp "${input.timestamp}"`,
+			});
+		}
+	}
+
+	if (!hasDetectionPayloadInput(input)) {
+		return;
+	}
+
+	const requiresVerification: boolean = input.requiresVerification;
+	if (input.type === FindingStatus.OBSERVED && requiresVerification !== false) {
+		throw invalidTransitionError({
+			fingerprint: input.fingerprint,
+			reason: `"${FindingStatus.OBSERVED}" detection requires requiresVerification to be false`,
+		});
+	}
+
+	if (input.type === FindingStatus.CANDIDATE) {
+		if (requiresVerification !== true) {
+			throw invalidTransitionError({
+				fingerprint: input.fingerprint,
+				reason: `"${FindingStatus.CANDIDATE}" detection requires requiresVerification to be true`,
+			});
+		}
+		if (typeof input.codeHash !== 'string' || input.codeHash.trim().length === 0) {
+			throw invalidTransitionError({
+				fingerprint: input.fingerprint,
+				reason: `"${FindingStatus.CANDIDATE}" detection requires a non-empty codeHash`,
+			});
+		}
+	}
+}
+
+type TransitionContext = {
+	readonly input: LedgerEventInput;
+	readonly current: FindingState;
+	readonly isDetection: boolean;
+	readonly isProbabilisticCodeHashChange: boolean;
+	readonly timestampMs: number;
+};
+
+type TransitionCheck = (context: TransitionContext) => boolean;
+
+const TRANSITION_RULES: Record<FindingStatus, TransitionCheck> = {
+	[FindingStatus.CANDIDATE]: ({ input, isDetection, isProbabilisticCodeHashChange }) =>
+		(input.type === FindingStatus.OBSERVED && !isDetection) ||
+		input.type === FindingStatus.REVOKED ||
+		(input.type === FindingStatus.CANDIDATE && isProbabilisticCodeHashChange),
+	[FindingStatus.OBSERVED]: ({ input, isProbabilisticCodeHashChange }) =>
+		input.type === FindingStatus.BASELINED ||
+		input.type === FindingStatus.RESOLVED ||
+		input.type === FindingStatus.REVOKED ||
+		(input.type === FindingStatus.CANDIDATE && isProbabilisticCodeHashChange),
+	[FindingStatus.BASELINED]: ({ input, current, isProbabilisticCodeHashChange, timestampMs }) => {
+		const isActive = current.expiresAt !== undefined && parseTimestamp(current.expiresAt) > timestampMs;
+		if (input.type === FindingStatus.RESOLVED || input.type === FindingStatus.REVOKED) {
+			return true;
+		}
+		if (input.type === FindingStatus.CANDIDATE && isProbabilisticCodeHashChange) {
+			return true;
+		}
+		if (!isActive && (input.type === FindingStatus.OBSERVED || input.type === FindingStatus.BASELINED)) {
+			return true;
+		}
+		if (isActive && input.type === FindingStatus.OBSERVED) {
+			throw new Error(
+				`invalid transition: finding "${current.fingerprint}" is baselined until ${current.expiresAt}; ` +
+					`appending "${input.type}" would silently discard the baseline`,
+			);
+		}
+		return false;
+	},
+	[FindingStatus.RESOLVED]: ({ input, current, isDetection }) =>
+		(input.type === FindingStatus.OBSERVED && isDetection && !current.requiresVerification) ||
+		(input.type === FindingStatus.CANDIDATE && isDetection && current.requiresVerification),
+	[FindingStatus.REVOKED]: ({ input, current, isDetection, isProbabilisticCodeHashChange }) =>
+		(input.type === FindingStatus.OBSERVED && !isDetection && !current.requiresVerification) ||
+		(input.type === FindingStatus.CANDIDATE && !isDetection && current.requiresVerification) ||
+		(input.type === FindingStatus.CANDIDATE && isProbabilisticCodeHashChange),
+};
+
 export class Ledger {
 	private readonly runId = generateId();
 	private initialized = false;
@@ -96,7 +205,9 @@ export class Ledger {
 		const events = await this.storage.readAll();
 		const folded = new Map<string, FindingState>();
 		for (const event of events) {
-			folded.set(event.fingerprint, this.materializeState(folded.get(event.fingerprint), event));
+			const prior = folded.get(event.fingerprint);
+			this.assertValidTransition(event, prior);
+			folded.set(event.fingerprint, this.materializeState(event, prior));
 		}
 		this.cache = folded;
 		this.initialized = true;
@@ -106,11 +217,11 @@ export class Ledger {
 		this.assertInitialized();
 
 		const current = this.cache.get(input.fingerprint);
-		this.assertValidTransition(current, input);
+		this.assertValidTransition(input, current);
 
 		const event = this.stampEvent(input);
 		await this.storage.append(event);
-		this.cache.set(event.fingerprint, this.materializeState(current, event));
+		this.cache.set(event.fingerprint, this.materializeState(event, current));
 	}
 
 	public async appendMany(inputs: readonly LedgerEventInput[]): Promise<void> {
@@ -125,11 +236,11 @@ export class Ledger {
 
 		for (const input of inputs) {
 			const current = staged.get(input.fingerprint) ?? this.cache.get(input.fingerprint);
-			this.assertValidTransition(current, input);
+			this.assertValidTransition(input, current);
 
 			const event = this.stampEvent(input);
 			stampedEvents.push(event);
-			staged.set(event.fingerprint, this.materializeState(current, event));
+			staged.set(event.fingerprint, this.materializeState(event, current));
 		}
 
 		await this.storage.appendMany(stampedEvents);
@@ -177,7 +288,10 @@ export class Ledger {
 		return { entryId: generateId(), runId: this.runId, ...input };
 	}
 
-	private assertValidTransition(current: FindingState | undefined, input: LedgerEventInput): void {
+	private assertValidTransition(input: LedgerEventInput, current: FindingState | undefined): void {
+		const timestampMs = parseTimestamp(input.timestamp);
+		assertFieldInvariants(input, timestampMs);
+
 		if (current === undefined) {
 			if (!hasDetectionPayloadInput(input)) {
 				throw orphanTransitionError(input.type, input.fingerprint);
@@ -185,24 +299,37 @@ export class Ledger {
 			return;
 		}
 
-		const reObservation = input.type === FindingStatus.OBSERVED || input.type === FindingStatus.CANDIDATE;
+		const isDetection = hasDetectionPayloadInput(input);
+		if (isDetection && input.requiresVerification !== current.requiresVerification) {
+			throw invalidTransitionError({
+				fingerprint: input.fingerprint,
+				reason: `cannot transition "${current.type}" to "${input.type}" with mismatched requiresVerification`,
+			});
+		}
 
-		if (
-			reObservation &&
-			current.type === FindingStatus.BASELINED &&
-			current.expiresAt !== undefined &&
-			new Date(current.expiresAt).getTime() > Date.now()
-		) {
-			throw new Error(
-				`invalid transition: finding "${current.fingerprint}" is baselined until ${current.expiresAt}; ` +
-					`appending "${input.type}" would silently discard the baseline`,
-			);
+		const codeHashChanged =
+			isDetection && input.type === FindingStatus.CANDIDATE && input.codeHash !== current.codeHash;
+		const isProbabilisticCodeHashChange = current.requiresVerification === true && codeHashChanged;
+
+		const isAllowed = TRANSITION_RULES[current.type]({
+			input,
+			current,
+			isDetection,
+			isProbabilisticCodeHashChange,
+			timestampMs,
+		});
+
+		if (!isAllowed) {
+			throw invalidTransitionError({
+				fingerprint: input.fingerprint,
+				reason: `cannot transition "${current.type}" to "${input.type}"`,
+			});
 		}
 	}
 
-	private materializeState(prior: FindingState | undefined, event: LedgerEvent): FindingState {
+	private materializeState(event: LedgerEvent, prior: FindingState | undefined): FindingState {
 		if (hasDetectionPayload(event)) {
-			return {
+			const base = {
 				entryId: event.entryId,
 				runId: event.runId,
 				timestamp: event.timestamp,
@@ -212,9 +339,19 @@ export class Ledger {
 				instanceId: event.instanceId,
 				message: event.message,
 				artifacts: event.artifacts,
-				requiresVerification: event.requiresVerification,
-				...(event.codeHash !== undefined ? { codeHash: event.codeHash } : {}),
 				...(event.reason !== undefined ? { reason: event.reason } : {}),
+			};
+			if (event.requiresVerification) {
+				return {
+					...base,
+					requiresVerification: true,
+					codeHash: event.codeHash,
+				};
+			}
+			return {
+				...base,
+				requiresVerification: false,
+				...(event.codeHash !== undefined ? { codeHash: event.codeHash } : {}),
 			};
 		}
 
@@ -222,7 +359,7 @@ export class Ledger {
 			throw orphanTransitionError(event.type, event.fingerprint);
 		}
 
-		return {
+		const base = {
 			entryId: event.entryId,
 			runId: event.runId,
 			timestamp: event.timestamp,
@@ -232,10 +369,20 @@ export class Ledger {
 			instanceId: prior.instanceId,
 			message: prior.message,
 			artifacts: prior.artifacts,
-			requiresVerification: prior.requiresVerification,
-			...(prior.codeHash !== undefined ? { codeHash: prior.codeHash } : {}),
 			...(event.reason !== undefined ? { reason: event.reason } : {}),
 			...(event.type === FindingStatus.BASELINED ? { expiresAt: event.expiresAt } : {}),
+		};
+		if (prior.requiresVerification) {
+			return {
+				...base,
+				requiresVerification: true,
+				codeHash: prior.codeHash,
+			};
+		}
+		return {
+			...base,
+			requiresVerification: false,
+			...(prior.codeHash !== undefined ? { codeHash: prior.codeHash } : {}),
 		};
 	}
 }

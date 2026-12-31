@@ -9,12 +9,25 @@ function stripAnsi(s: string): string {
 }
 
 function makeFinding(overrides: Partial<Finding> & Pick<Finding, 'ruleId' | 'fingerprint'>): Finding {
-	return {
+	const base = {
+		ruleId: overrides.ruleId,
+		fingerprint: overrides.fingerprint,
 		instanceId: overrides.instanceId ?? overrides.ruleId,
 		message: overrides.message ?? `message for ${overrides.fingerprint}`,
 		artifacts: overrides.artifacts ?? [],
-		requiresVerification: overrides.requiresVerification ?? false,
-		...overrides,
+		...(overrides.severity !== undefined ? { severity: overrides.severity } : {}),
+	};
+	if (overrides.requiresVerification) {
+		return {
+			...base,
+			requiresVerification: true,
+			codeHash: overrides.codeHash ?? 'hash-1',
+		};
+	}
+	return {
+		...base,
+		requiresVerification: false,
+		...(overrides.codeHash !== undefined ? { codeHash: overrides.codeHash } : {}),
 	};
 }
 
@@ -167,6 +180,7 @@ describe('StdoutPresenter.findingGroup', () => {
 					{ kind: 'file', data: 'b.ts' },
 				],
 				requiresVerification: true,
+				codeHash: 'hash-1',
 			}),
 		];
 

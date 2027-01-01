@@ -19,6 +19,10 @@ function makeTestLogger(): Logger & { readonly warnings: string[] } {
 	};
 }
 
+function createStorage(ledgerPath: string): FilePathLedgerStorage {
+	return new FilePathLedgerStorage({ path: ledgerPath, rootDir: dir, logger: makeTestLogger() });
+}
+
 const OBSERVED: LedgerEvent = {
 	entryId: 'entry-1',
 	runId: 'run-1',
@@ -51,7 +55,7 @@ beforeEach(async () => {
 	siblingDir = `${dir}-extra`;
 	await mkdir(dir, { recursive: true });
 	path = join(dir, 'ledger.ndjson');
-	storage = new FilePathLedgerStorage({ path, rootDir: dir });
+	storage = createStorage(path);
 });
 
 afterEach(async () => {
@@ -61,22 +65,18 @@ afterEach(async () => {
 
 describe('construction', () => {
 	test('throws when path does not end with .ndjson', () => {
-		expect(() => new FilePathLedgerStorage({ path: join(dir, 'ledger.json'), rootDir: dir })).toThrow(
-			'path must end with ".ndjson"',
-		);
-		expect(() => new FilePathLedgerStorage({ path: join(dir, 'ledger'), rootDir: dir })).toThrow(
-			'path must end with ".ndjson"',
-		);
+		expect(() => createStorage(join(dir, 'ledger.json'))).toThrow('path must end with ".ndjson"');
+		expect(() => createStorage(join(dir, 'ledger'))).toThrow('path must end with ".ndjson"');
 	});
 
 	test('rejects relative path traversing outside rootDir', () => {
-		expect(() => new FilePathLedgerStorage({ path: '../outside.ndjson', rootDir: dir })).toThrow();
+		expect(() => createStorage('../outside.ndjson')).toThrow();
 	});
 
 	test('rejects absolute path in sibling directory sharing rootDir prefix', async () => {
 		await mkdir(siblingDir, { recursive: true });
 		const siblingPath = join(siblingDir, 'ledger.ndjson');
-		expect(() => new FilePathLedgerStorage({ path: siblingPath, rootDir: dir })).toThrow();
+		expect(() => createStorage(siblingPath)).toThrow();
 	});
 
 	test('rejects symlinked intermediate directory', async () => {
@@ -84,7 +84,7 @@ describe('construction', () => {
 		const linkedDir = join(dir, 'linked-dir');
 		await symlink(siblingDir, linkedDir);
 		const targetPath = join(linkedDir, 'ledger.ndjson');
-		expect(() => new FilePathLedgerStorage({ path: targetPath, rootDir: dir })).toThrow();
+		expect(() => createStorage(targetPath)).toThrow();
 	});
 
 	test('rejects symlinked target .ndjson file', async () => {
@@ -93,11 +93,11 @@ describe('construction', () => {
 		await writeFile(realFile, '', 'utf-8');
 		const linkedFile = join(dir, 'linked.ndjson');
 		await symlink(realFile, linkedFile);
-		expect(() => new FilePathLedgerStorage({ path: linkedFile, rootDir: dir })).toThrow();
+		expect(() => createStorage(linkedFile)).toThrow();
 	});
 
 	test('resolves relative path against rootDir instead of process.cwd()', async () => {
-		const relativeStorage = new FilePathLedgerStorage({ path: './maat-ledger.ndjson', rootDir: dir });
+		const relativeStorage = createStorage('./maat-ledger.ndjson');
 		await relativeStorage.append(OBSERVED);
 		expect(await pathExists(join(dir, 'maat-ledger.ndjson'))).toBe(true);
 		expect(await pathExists(join(process.cwd(), 'maat-ledger.ndjson'))).toBe(false);
@@ -200,7 +200,7 @@ describe('NDJSON round-trip', () => {
 		await storage.append(OBSERVED);
 		await storage.append(RESOLVED);
 
-		const fresh = new FilePathLedgerStorage({ path, rootDir: dir });
+		const fresh = createStorage(path);
 		expect(await fresh.readAll()).toEqual([OBSERVED, RESOLVED]);
 	});
 });

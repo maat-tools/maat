@@ -1,4 +1,3 @@
-import { TSCollector } from '@maat-tools/collector-ts';
 import { com, copArgs, copStruct } from '@maat-tools/connascence-rules';
 import { resolve } from 'node:path';
 
@@ -23,7 +22,7 @@ const echoInsight = {
 };
 
 export default {
-	collectors: [new TSCollector({ tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json') })],
+	collectors: [['@maat-tools/collector-ts', { tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json') }]],
 	rules: [com({ threshold: 2 }), copArgs({ maxArgumentsAllowed: 3 }), copStruct()],
 	insights: [echoInsight],
 	...(ledgerPath ? { ledger: ['@maat-tools/file-ledger', { path: ledgerPath }] } : {}),

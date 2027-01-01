@@ -1,8 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
+import { LOGGER_BRAND, type Logger } from '@maat-tools/contracts';
 import { CONSTANTS_CAPABILITY, DEPENDS_ON_CAPABILITY, FUNCTION_SIGNATURES_CAPABILITY } from '@maat-tools/vocabulary';
 import type { TSCollectedFacts } from './index';
 import { TSCollector } from './index';
+
+function makeTestLogger(): Logger & { readonly warnings: string[] } {
+	const warnings: string[] = [];
+	return {
+		[LOGGER_BRAND]: true,
+		warnings,
+		warn(message: string) {
+			warnings.push(message);
+		},
+	};
+}
 
 const FIXTURE_TSCONFIG = resolve(import.meta.dir, '../../../tests/fixtures/sample-project/tsconfig.json');
 
@@ -12,7 +24,7 @@ describe('TSCollector.collect() — smart fact selection via requiredFactKeys', 
 	}
 
 	test('collects only constants when requiredFactKeys contains only constants', async () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		const facts = await collector.collect({ requiredFactKeys: requiredKeys(CONSTANTS_CAPABILITY) });
 
 		expect(facts.constants.length).toBeGreaterThan(0);
@@ -26,7 +38,7 @@ describe('TSCollector.collect() — smart fact selection via requiredFactKeys', 
 	});
 
 	test('collects only dependsOn when requiredFactKeys contains only dependsOn', async () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		const facts = await collector.collect({ requiredFactKeys: requiredKeys(DEPENDS_ON_CAPABILITY) });
 
 		expect(facts.constants).toHaveLength(0);
@@ -36,7 +48,7 @@ describe('TSCollector.collect() — smart fact selection via requiredFactKeys', 
 	});
 
 	test('collects all facts when requiredFactKeys is omitted', async () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		const facts = await collector.collect();
 
 		expect(facts.constants.length).toBeGreaterThan(0);
@@ -46,7 +58,7 @@ describe('TSCollector.collect() — smart fact selection via requiredFactKeys', 
 	});
 
 	test('collects multiple required categories', async () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		const facts = await collector.collect({
 			requiredFactKeys: requiredKeys(CONSTANTS_CAPABILITY, DEPENDS_ON_CAPABILITY),
 		});
@@ -58,7 +70,7 @@ describe('TSCollector.collect() — smart fact selection via requiredFactKeys', 
 	});
 
 	test('skips expensive call graph collection when call graph is not required', async () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		const facts = await collector.collect({
 			requiredFactKeys: requiredKeys(CONSTANTS_CAPABILITY, DEPENDS_ON_CAPABILITY, FUNCTION_SIGNATURES_CAPABILITY),
 		});

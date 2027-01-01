@@ -56,4 +56,5 @@ docs/.vitepress/cache/
 docs/.vitepress/dist/
 /.trilho
 /work/private/
+**/.maat/cache/
 tests/fixtures/**/.maat-test-*

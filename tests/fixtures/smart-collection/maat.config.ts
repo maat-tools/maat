@@ -15,6 +15,7 @@ const observingCollector: Collector<'constants'> = {
 
 		const tsCollector = new TSCollector({
 			tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json'),
+			rootDir: import.meta.dir,
 			logger: { [LOGGER_BRAND]: true, warn: () => {} },
 		});
 		const { constants } = await tsCollector.collect({ requiredFactKeys });

@@ -1,7 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import * as os from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LOGGER_BRAND, type Logger } from '@maat-tools/contracts';
+import { ThreadRunner } from '@maat-tools/utils';
 import {
 	ALGORITHMIC_BINDINGS_CAPABILITY,
 	CALL_GRAPH_CAPABILITY,
@@ -13,6 +16,8 @@ import {
 } from '@maat-tools/vocabulary';
 import type { TSCollectedFacts } from './index';
 import { TSCollector } from './index';
+
+const REPO_ROOT = resolve(import.meta.dir, '../../..');
 
 function makeTestLogger(): Logger & { readonly warnings: string[] } {
 	const warnings: string[] = [];
@@ -27,16 +32,23 @@ function makeTestLogger(): Logger & { readonly warnings: string[] } {
 
 const FIXTURE_TSCONFIG = resolve(import.meta.dir, '../../../tests/fixtures/sample-project/tsconfig.json');
 
-// Collected once for the whole file — all FIXTURE_TSCONFIG tests share this result
 let sharedFacts: TSCollectedFacts;
 beforeAll(async () => {
-	const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
+	const collector = new TSCollector({
+		tsConfigFilePath: FIXTURE_TSCONFIG,
+		rootDir: REPO_ROOT,
+		logger: makeTestLogger(),
+	});
 	sharedFacts = await collector.collect();
 });
 
 describe('TSCollector', () => {
 	test('advertises all supported facts', () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
+		const collector = new TSCollector({
+			tsConfigFilePath: FIXTURE_TSCONFIG,
+			rootDir: REPO_ROOT,
+			logger: makeTestLogger(),
+		});
 		expect(collector.provideFacts).toEqual([
 			CONSTANTS_CAPABILITY,
 			DEPENDS_ON_CAPABILITY,
@@ -123,6 +135,7 @@ describe('TSCollector — array of tsConfigFilePath', () => {
 	beforeAll(async () => {
 		const collector = new TSCollector({
 			tsConfigFilePath: [MULTI_PKG_A_TSCONFIG, MULTI_PKG_B_TSCONFIG],
+			rootDir: REPO_ROOT,
 			logger: makeTestLogger(),
 		});
 		multiProjectFacts = await collector.collect();
@@ -159,6 +172,7 @@ describe('TSCollector — glob in tsConfigFilePath', () => {
 	beforeAll(async () => {
 		const collector = new TSCollector({
 			tsConfigFilePath: `${MULTI_PROJECT_ROOT}/*/tsconfig.json`,
+			rootDir: REPO_ROOT,
 			logger: makeTestLogger(),
 		});
 		globFacts = await collector.collect();
@@ -191,7 +205,11 @@ const CROSS_PACKAGE_TSCONFIG = resolve(import.meta.dir, '../../../tests/fixtures
 describe('TSCollector.collect() — cross-package specifier normalization', () => {
 	let crossPackageFacts: TSCollectedFacts;
 	beforeAll(async () => {
-		const collector = new TSCollector({ tsConfigFilePath: CROSS_PACKAGE_TSCONFIG, logger: makeTestLogger() });
+		const collector = new TSCollector({
+			tsConfigFilePath: CROSS_PACKAGE_TSCONFIG,
+			rootDir: REPO_ROOT,
+			logger: makeTestLogger(),
+		});
 		crossPackageFacts = await collector.collect();
 	});
 
@@ -235,7 +253,11 @@ describe('TSCollector.collect() — cross-package specifier normalization', () =
 
 describe('TSCollector.collect() — algorithmicBindings fact', () => {
 	test('provides algorithmicBindings in provideFacts', () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
+		const collector = new TSCollector({
+			tsConfigFilePath: FIXTURE_TSCONFIG,
+			rootDir: REPO_ROOT,
+			logger: makeTestLogger(),
+		});
 		expect(collector.provideFacts).toContain(ALGORITHMIC_BINDINGS_CAPABILITY);
 	});
 
@@ -248,6 +270,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 		beforeAll(async () => {
 			const collector = new TSCollector({
 				tsConfigFilePath: FIXTURE_TSCONFIG,
+				rootDir: REPO_ROOT,
 				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
@@ -283,6 +306,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 		beforeAll(async () => {
 			const collector = new TSCollector({
 				tsConfigFilePath: FIXTURE_TSCONFIG,
+				rootDir: REPO_ROOT,
 				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
@@ -305,6 +329,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 		beforeAll(async () => {
 			const collector = new TSCollector({
 				tsConfigFilePath: FIXTURE_TSCONFIG,
+				rootDir: REPO_ROOT,
 				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
@@ -344,6 +369,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 
 			const collector = new TSCollector({
 				tsConfigFilePath: tsConfigPath,
+				rootDir: REPO_ROOT,
 				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
@@ -390,6 +416,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 
 			const collector = new TSCollector({
 				tsConfigFilePath: tsConfigPath,
+				rootDir: REPO_ROOT,
 				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
@@ -427,7 +454,11 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 
 describe('TSCollector.collect() — callGraph fact', () => {
 	test('provides callGraph in provideFacts', () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
+		const collector = new TSCollector({
+			tsConfigFilePath: FIXTURE_TSCONFIG,
+			rootDir: REPO_ROOT,
+			logger: makeTestLogger(),
+		});
 		expect(collector.provideFacts).toContain(CALL_GRAPH_CAPABILITY);
 	});
 
@@ -439,6 +470,7 @@ describe('TSCollector.collect() — callGraph fact', () => {
 	test('rejects with jelly stderr when callGraph is required and jelly fails', async () => {
 		const collector = new TSCollector({
 			tsConfigFilePath: FIXTURE_TSCONFIG,
+			rootDir: REPO_ROOT,
 			callGraph: { timeout: 0 },
 			logger: makeTestLogger(),
 		});
@@ -451,6 +483,7 @@ describe('TSCollector.collect() — callGraph fact', () => {
 		const permissionsLogger = makeTestLogger();
 		const excludingPermissions = new TSCollector({
 			tsConfigFilePath: FIXTURE_TSCONFIG,
+			rootDir: REPO_ROOT,
 			exclude: ['**/permissions.ts'],
 			logger: permissionsLogger,
 		});
@@ -464,6 +497,7 @@ describe('TSCollector.collect() — callGraph fact', () => {
 		const allExcludedLogger = makeTestLogger();
 		const excludingAll = new TSCollector({
 			tsConfigFilePath: FIXTURE_TSCONFIG,
+			rootDir: REPO_ROOT,
 			exclude: ['**/*.ts'],
 			logger: allExcludedLogger,
 		});
@@ -488,7 +522,11 @@ describe('TSCollector.collect() — mixed type-only imports deduplication', () =
 		await writeFile(resolve(srcDir, 'dep.ts'), 'export type Foo = string;\nexport const bar = 1;\n');
 		await writeFile(resolve(srcDir, 'index.ts'), "import { type Foo, bar } from './dep';\nexport const x = bar;\n");
 
-		const collector = new TSCollector({ tsConfigFilePath: tsConfigPath, logger: makeTestLogger() });
+		const collector = new TSCollector({
+			tsConfigFilePath: tsConfigPath,
+			rootDir: REPO_ROOT,
+			logger: makeTestLogger(),
+		});
 		mixedFacts = await collector.collect();
 	});
 
@@ -502,5 +540,159 @@ describe('TSCollector.collect() — mixed type-only imports deduplication', () =
 		);
 		expect(depFacts).toHaveLength(2);
 		expect(depFacts.map((dep) => dep.isTypeOnly).sort()).toEqual([false, true]);
+	});
+});
+
+describe('TSCollector.collect() — discovery fail-fast and node_modules exclusion', () => {
+	test('throws before spawning workers when a glob matches zero tsconfigs', async () => {
+		const tempRoot = await mkdtemp(join(os.tmpdir(), 'maat-discovery-empty-'));
+		const workerSpy = spyOn(ThreadRunner.prototype, 'run');
+		try {
+			const collector = new TSCollector({
+				tsConfigFilePath: 'packages/*/tsconfig.json',
+				rootDir: tempRoot,
+				logger: makeTestLogger(),
+			});
+
+			await expect(collector.collect({ requiredFactKeys: new Set([CONSTANTS_CAPABILITY]) })).rejects.toThrow(
+				/tsconfig/i,
+			);
+			expect(workerSpy).not.toHaveBeenCalled();
+		} finally {
+			workerSpy.mockRestore();
+			await rm(tempRoot, { recursive: true, force: true });
+		}
+	});
+
+	test('throws before spawning workers when an explicit tsconfig path does not exist', async () => {
+		const tempRoot = await mkdtemp(join(os.tmpdir(), 'maat-discovery-missing-'));
+		const workerSpy = spyOn(ThreadRunner.prototype, 'run');
+		try {
+			const collector = new TSCollector({
+				tsConfigFilePath: 'missing/tsconfig.json',
+				rootDir: tempRoot,
+				logger: makeTestLogger(),
+			});
+
+			await expect(collector.collect({ requiredFactKeys: new Set([CONSTANTS_CAPABILITY]) })).rejects.toThrow(
+				/tsconfig/i,
+			);
+			expect(workerSpy).not.toHaveBeenCalled();
+		} finally {
+			workerSpy.mockRestore();
+			await rm(tempRoot, { recursive: true, force: true });
+		}
+	});
+
+	test('ignores tsconfig.json files inside node_modules when expanding globs', async () => {
+		const tempRoot = await mkdtemp(join(os.tmpdir(), 'maat-discovery-nm-'));
+		try {
+			await mkdir(join(tempRoot, 'packages', 'app', 'src'), { recursive: true });
+			await mkdir(join(tempRoot, 'node_modules', 'dep'), { recursive: true });
+			await writeFile(join(tempRoot, 'packages', 'app', 'src', 'index.ts'), "export const APP = 'from-app';\n");
+			await writeFile(
+				join(tempRoot, 'packages', 'app', 'tsconfig.json'),
+				JSON.stringify({ compilerOptions: { target: 'ESNext', module: 'ESNext' }, include: ['src/**/*.ts'] }),
+			);
+			await writeFile(join(tempRoot, 'node_modules', 'dep', 'index.ts'), "export const DEP = 'from-dep';\n");
+			await writeFile(
+				join(tempRoot, 'node_modules', 'dep', 'tsconfig.json'),
+				JSON.stringify({ compilerOptions: { target: 'ESNext', module: 'ESNext' }, include: ['**/*.ts'] }),
+			);
+
+			const collector = new TSCollector({
+				tsConfigFilePath: '**/tsconfig.json',
+				rootDir: tempRoot,
+				logger: makeTestLogger(),
+			});
+			const facts = await collector.collect({ requiredFactKeys: new Set([CONSTANTS_CAPABILITY]) });
+			const values = facts.constants.map((c) => c.value);
+
+			expect(values).toContain('from-app');
+			expect(values).not.toContain('from-dep');
+		} finally {
+			await rm(tempRoot, { recursive: true, force: true });
+		}
+	});
+});
+
+describe('TSCollector.collect() — rootDir cache isolation and worker concurrency cap', () => {
+	test('writes cache under rootDir when project is outside process.cwd()', async () => {
+		const tempRoot = await mkdtemp(join(os.tmpdir(), 'maat-rootdir-iso-'));
+		const cwdCacheDir = join(process.cwd(), '.maat', 'cache', 'collector-ts');
+		const tempCacheDir = join(tempRoot, '.maat', 'cache', 'collector-ts');
+		try {
+			await mkdir(join(tempRoot, 'src'), { recursive: true });
+			await writeFile(join(tempRoot, 'src', 'index.ts'), "export const ISO = 'isolated-value';\n");
+			await writeFile(
+				join(tempRoot, 'tsconfig.json'),
+				JSON.stringify({ compilerOptions: { target: 'ESNext', module: 'ESNext' }, include: ['src/**/*.ts'] }),
+			);
+
+			await rm(cwdCacheDir, { recursive: true, force: true });
+
+			const collector = new TSCollector({
+				tsConfigFilePath: 'tsconfig.json',
+				rootDir: tempRoot,
+				logger: makeTestLogger(),
+			});
+			const facts = await collector.collect({ requiredFactKeys: new Set([CONSTANTS_CAPABILITY]) });
+
+			expect(facts.constants.map((c) => c.value)).toContain('isolated-value');
+			expect(facts.constants[0]?.location.file).toBe('src/index.ts');
+			expect(existsSync(tempCacheDir)).toBe(true);
+			expect(existsSync(cwdCacheDir)).toBe(false);
+		} finally {
+			await rm(tempRoot, { recursive: true, force: true });
+		}
+	});
+
+	test('caps concurrent workers at os.availableParallelism()', async () => {
+		const tempRoot = await mkdtemp(join(os.tmpdir(), 'maat-worker-cap-'));
+		const cap = 2;
+		const parallelismSpy = spyOn(os, 'availableParallelism').mockReturnValue(cap);
+		let inFlight = 0;
+		let maxInFlight = 0;
+
+		const workerSpy = spyOn(ThreadRunner.prototype, 'run').mockImplementation(async <_TInput, TOutput>() => {
+			inFlight += 1;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			await new Promise((r) => setTimeout(r, 20));
+			inFlight -= 1;
+			return {
+				constants: [],
+				dependsOn: [],
+				functionSignatures: [],
+				positionalAccesses: [],
+				positionalSources: [],
+				algorithmicBindings: [],
+			} as TOutput;
+		});
+
+		try {
+			const tsConfigs: string[] = [];
+			for (let i = 0; i < 6; i++) {
+				const pkgDir = join(tempRoot, `pkg-${i}`);
+				await mkdir(pkgDir, { recursive: true });
+				const tsConfigPath = join(pkgDir, 'tsconfig.json');
+				await writeFile(tsConfigPath, JSON.stringify({ compilerOptions: {} }));
+				tsConfigs.push(tsConfigPath);
+			}
+
+			const collector = new TSCollector({
+				tsConfigFilePath: tsConfigs,
+				rootDir: tempRoot,
+				logger: makeTestLogger(),
+			});
+			await collector.collect({ requiredFactKeys: new Set([CONSTANTS_CAPABILITY]) });
+
+			expect(workerSpy).toHaveBeenCalledTimes(6);
+			expect(maxInFlight).toBeLessThanOrEqual(cap);
+			expect(maxInFlight).toBeGreaterThan(0);
+		} finally {
+			workerSpy.mockRestore();
+			parallelismSpy.mockRestore();
+			await rm(tempRoot, { recursive: true, force: true });
+		}
 	});
 });

@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import * as os from 'node:os';
 import { dirname, resolve } from 'node:path';
 import {
 	type Collector,
@@ -6,7 +8,7 @@ import {
 	type Logger,
 	type PluginContext,
 } from '@maat-tools/contracts';
-import { isMatch, resolveProjectRoot, ThreadRunner } from '@maat-tools/utils';
+import { isMatch, ThreadRunner } from '@maat-tools/utils';
 import {
 	ALGORITHMIC_BINDINGS_CAPABILITY,
 	type AlgorithmicBinding,
@@ -51,18 +53,68 @@ export type TSInput = {
 };
 
 export type TSCollectorOptions = TSInput & {
+	rootDir: string;
 	logger: Logger;
 };
+
+async function runWithConcurrency<TItem, TResult>({
+	items,
+	concurrency,
+	task,
+}: {
+	items: readonly TItem[];
+	concurrency: number;
+	task: (item: TItem) => Promise<TResult>;
+}): Promise<TResult[]> {
+	const results = new Array<TResult>(items.length);
+	const limit = Math.max(1, Math.min(concurrency, items.length));
+	let nextIndex = 0;
+
+	async function runNext(): Promise<void> {
+		while (nextIndex < items.length) {
+			const currentIndex = nextIndex;
+			nextIndex += 1;
+			const item = items[currentIndex];
+			if (item !== undefined) {
+				results[currentIndex] = await task(item);
+			}
+		}
+	}
+
+	await Promise.all(Array.from({ length: limit }, () => runNext()));
+	return results;
+}
 
 async function expandGlobs(patterns: string[], rootDir: string): Promise<string[]> {
 	const results: string[] = [];
 	for (const pattern of patterns) {
 		if (/[*?{[]/.test(pattern)) {
-			const matches = await glob(pattern, { cwd: rootDir, absolute: true });
+			const matches = await glob(pattern, {
+				cwd: rootDir,
+				absolute: true,
+				ignore: ['**/node_modules/**'],
+			});
+			if (matches.length === 0) {
+				throw new Error(
+					`TSCollector: glob pattern "${pattern}" matched no tsconfig files under "${rootDir}". Check tsConfigFilePath in your maat.config file.`,
+				);
+			}
 			results.push(...matches);
 		} else {
-			results.push(resolve(rootDir, pattern));
+			const resolvedPath = resolve(rootDir, pattern);
+			if (!existsSync(resolvedPath)) {
+				throw new Error(
+					`TSCollector: tsconfig file not found at "${resolvedPath}" (from "${pattern}"). Check tsConfigFilePath in your maat.config file.`,
+				);
+			}
+			results.push(resolvedPath);
 		}
+	}
+
+	if (results.length === 0) {
+		throw new Error(
+			`TSCollector: no tsconfig files found under "${rootDir}". Check tsConfigFilePath in your maat.config file.`,
+		);
 	}
 
 	return results;
@@ -92,26 +144,33 @@ export class TSCollector
 	] as const;
 
 	private readonly config: TSInput;
+	private readonly rootDir: string;
 	private readonly logger: Logger;
 
 	public constructor(options: TSCollectorOptions) {
-		const { logger, ...config } = options;
+		const { rootDir, logger, ...config } = options;
 		this.config = config;
+		this.rootDir = rootDir;
 		this.logger = logger;
 	}
 
 	public async collect({
 		requiredFactKeys,
+		readCache,
+		writeCache,
 	}: {
 		requiredFactKeys?: Set<keyof TSCollectedFacts>;
+		readCache?: boolean;
+		writeCache?: boolean;
 	} = {}): Promise<TSCollectedFacts> {
 		const rawPatterns = Array.isArray(this.config.tsConfigFilePath)
 			? this.config.tsConfigFilePath
 			: [this.config.tsConfigFilePath];
-		const projectRoot = resolveProjectRoot();
+		const projectRoot = resolve(this.rootDir);
 		const tsConfigPaths = await expandGlobs(rawPatterns, projectRoot);
 
 		const worker = new ThreadRunner('@maat-tools/collector-ts/ast-worker');
+		const maxWorkers = Math.max(1, os.availableParallelism());
 
 		const [callGraph, astFacts] = await Promise.all([
 			this.collectCallGraphIfRequired({
@@ -119,14 +178,18 @@ export class TSCollector
 				projectRoot,
 				requiredFactKeys,
 			}),
-			Promise.all(
-				tsConfigPaths.map((tsConfigPath) =>
+			runWithConcurrency({
+				items: tsConfigPaths,
+				concurrency: maxWorkers,
+				task: (tsConfigPath) =>
 					worker.run<
 						{
 							tsConfigPath: string;
 							config: TSInput;
 							projectRoot: string;
 							requiredFactKeys?: Set<keyof TSCollectedFacts>;
+							readCache?: boolean;
+							writeCache?: boolean;
 						},
 						TSCollectedFacts
 					>({
@@ -134,9 +197,10 @@ export class TSCollector
 						config: this.config,
 						projectRoot,
 						requiredFactKeys,
+						readCache,
+						writeCache,
 					}),
-				),
-			),
+			}),
 		]);
 
 		const mergedASTFacts = astFacts.reduce(
@@ -266,5 +330,6 @@ declare module '@maat-tools/contracts' {
 }
 
 export default defineCollector(
-	(config: TSInput, context: PluginContext) => new TSCollector({ ...config, logger: context.logger }),
+	(config: TSInput, context: PluginContext) =>
+		new TSCollector({ ...config, rootDir: context.rootDir, logger: context.logger }),
 );

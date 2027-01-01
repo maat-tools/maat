@@ -6,7 +6,11 @@ export { generateFingerprint };
 type StoredCollector = {
 	readonly id: string;
 	readonly provideFacts: readonly (keyof FactRegistry)[];
-	collect(options?: { requiredFactKeys?: Set<keyof FactRegistry> }): Promise<Partial<FactRegistry>>;
+	collect(options?: {
+		requiredFactKeys?: Set<keyof FactRegistry>;
+		readCache?: boolean;
+		writeCache?: boolean;
+	}): Promise<Partial<FactRegistry>>;
 };
 
 type StoredClassifier = {
@@ -150,12 +154,16 @@ export class Kernel {
 
 	public async run(options?: {
 		useCache?: boolean;
+		readCache?: boolean;
+		writeCache?: boolean;
 		onProgress?: (event: KernelProgressEvent) => void;
 	}): Promise<KernelResult> {
 		let facts: Partial<FactRegistry> = {};
 		let classifierFacts: Partial<FactRegistry> = {};
 		const factsRequiringVerification = new Map<string, (keyof FactRegistry)[]>();
 		const onProgress = options?.onProgress;
+		const readCache = options?.readCache ?? options?.useCache ?? true;
+		const writeCache = options?.writeCache ?? options?.useCache ?? true;
 
 		if (this.rules.length === 0) {
 			return { findings: [] };
@@ -166,7 +174,11 @@ export class Kernel {
 		const collectedResults = await Promise.all(
 			this.collectors.map(async (collector, i) => {
 				onProgress?.({ type: 'collector:start', collectorId: collector.id, index: i, total: this.collectors.length });
-				const collected = await collector.collect({ requiredFactKeys: plan.requiredFactKeys });
+				const collected = await collector.collect({
+					requiredFactKeys: plan.requiredFactKeys,
+					readCache,
+					writeCache,
+				});
 				onProgress?.({ type: 'collector:done', collectorId: collector.id, index: i, total: this.collectors.length });
 
 				return collected;

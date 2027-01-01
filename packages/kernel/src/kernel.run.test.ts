@@ -717,4 +717,55 @@ describe('Kernel.run — smart collector fact selection', () => {
 		expect(findings).toHaveLength(1);
 		expect(findings[0]?.message).toBe('found: a');
 	});
+
+	test('forwards readCache and writeCache defaulting to true', async () => {
+		const received: { readCache?: boolean; writeCache?: boolean }[] = [];
+		const collector: Collector<'testFacts'> = {
+			id: 'cache-observing-collector',
+			provideFacts: ['testFacts'] as const,
+			collect: async (options) => {
+				received.push({ readCache: options?.readCache, writeCache: options?.writeCache });
+				return { testFacts: ['a'] };
+			},
+		};
+
+		await new Kernel().registerCollector(collector).registerRule(makeRule()).run();
+
+		expect(received).toEqual([{ readCache: true, writeCache: true }]);
+	});
+
+	test('forwards readCache and writeCache as false when useCache is false', async () => {
+		const received: { readCache?: boolean; writeCache?: boolean }[] = [];
+		const collector: Collector<'testFacts'> = {
+			id: 'cache-observing-collector',
+			provideFacts: ['testFacts'] as const,
+			collect: async (options) => {
+				received.push({ readCache: options?.readCache, writeCache: options?.writeCache });
+				return { testFacts: ['a'] };
+			},
+		};
+
+		await new Kernel().registerCollector(collector).registerRule(makeRule()).run({ useCache: false });
+
+		expect(received).toEqual([{ readCache: false, writeCache: false }]);
+	});
+
+	test('explicit readCache and writeCache override useCache fallback', async () => {
+		const received: { readCache?: boolean; writeCache?: boolean }[] = [];
+		const collector: Collector<'testFacts'> = {
+			id: 'cache-observing-collector',
+			provideFacts: ['testFacts'] as const,
+			collect: async (options) => {
+				received.push({ readCache: options?.readCache, writeCache: options?.writeCache });
+				return { testFacts: ['a'] };
+			},
+		};
+
+		await new Kernel()
+			.registerCollector(collector)
+			.registerRule(makeRule())
+			.run({ useCache: false, readCache: true, writeCache: false });
+
+		expect(received).toEqual([{ readCache: true, writeCache: false }]);
+	});
 });

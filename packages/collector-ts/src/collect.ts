@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isMatch, LocalCache, readFileContent } from '@maat-tools/utils';
 import {
 	ALGORITHMIC_BINDINGS_CAPABILITY,
@@ -25,17 +27,73 @@ import { collectFunctionSignatures } from './functions';
 import { collectPositionalAccesses, collectPositionalSources } from './positional';
 
 const BATCH_SIZE = 10;
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+const COLLECTOR_PACKAGE_NAME = '@maat-tools/collector-ts';
+
+let cachedDefaultCollectorVersion: string | null = null;
+
+function readCollectorVersionFromPackageJson(pkgPath: string): string | null {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+		if (
+			typeof parsed === 'object' &&
+			parsed !== null &&
+			'name' in parsed &&
+			parsed.name === COLLECTOR_PACKAGE_NAME &&
+			'version' in parsed &&
+			typeof parsed.version === 'string' &&
+			parsed.version.length > 0
+		) {
+			return parsed.version;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+export function resolveCollectorVersion(startDir?: string): string {
+	if (startDir === undefined && cachedDefaultCollectorVersion !== null) {
+		return cachedDefaultCollectorVersion;
+	}
+
+	let currentDir = startDir ?? dirname(fileURLToPath(import.meta.url));
+	while (true) {
+		const pkgPath = join(currentDir, 'package.json');
+		if (existsSync(pkgPath)) {
+			const version = readCollectorVersionFromPackageJson(pkgPath);
+			if (version !== null) {
+				if (startDir === undefined) {
+					cachedDefaultCollectorVersion = version;
+				}
+				return version;
+			}
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			break;
+		}
+		currentDir = parentDir;
+	}
+
+	throw new Error(`TSCollector: could not resolve version from ${COLLECTOR_PACKAGE_NAME} package.json`);
+}
 
 export async function collectASTFacts({
 	tsConfigPath,
 	config,
 	projectRoot,
 	requiredFactKeys,
+	readCache = true,
+	writeCache = true,
 }: {
 	tsConfigPath: string;
 	config: TSInput;
 	projectRoot: string;
 	requiredFactKeys?: Set<keyof TSCollectedFacts>;
+	readCache?: boolean;
+	writeCache?: boolean;
 }): Promise<{
 	algorithmicBindings: AlgorithmicBinding[];
 	constants: Constant[];
@@ -46,8 +104,13 @@ export async function collectASTFacts({
 }> {
 	const excludePatterns = config.exclude ?? [];
 	const algorithmicPatterns = config.algorithmicPatterns ?? [];
+	const relativeTsConfigPath = toProjectRelativePath(projectRoot, tsConfigPath);
+	const collectorVersion = resolveCollectorVersion();
 
-	const cache = new LocalCache({ cachePath: `collector-ts/ast-facts/${hashFileContent(tsConfigPath)}` });
+	const cache = new LocalCache({
+		cachePath: `collector-ts/ast-facts/${hashFileContent(relativeTsConfigPath)}`,
+		rootDir: projectRoot,
+	});
 
 	const availableFacts = new Map<
 		string,
@@ -112,9 +175,10 @@ export async function collectASTFacts({
 		(fact) => !requiredFactKeys || requiredFactKeys.has(fact as keyof TSCollectedFacts),
 	);
 
-	const cachedFilesByFactName = await getAllCachedFilesForFacts(cache, factsToCollect);
+	const cachedFilesByFactName = readCache
+		? await getAllCachedFilesForFacts(cache, factsToCollect)
+		: new Map<string, Set<string>>();
 	const fileLoadMapping = new Map<string, { factName: string; filenameForCaching: string }[]>();
-	const allFilesFromCacheForFact = new Map<string, Set<string>>();
 
 	for await (const { filepath, fileContent } of getFileContentFromTSConfigInBatch(tsConfigPath, BATCH_SIZE)) {
 		const file = toProjectRelativePath(projectRoot, filepath);
@@ -128,20 +192,25 @@ export async function collectASTFacts({
 				continue;
 			}
 			const cacheContext = fact.cacheContext ? JSON.stringify(fact.cacheContext) : undefined;
-			const filename = `${hashFileContent(calculateCacheKey(fileContent, tsConfigPath, factName, cacheContext))}.json`;
+			const filename = `${hashFileContent(
+				calculateCacheKey({
+					collectorVersion,
+					relativeFilePath: file,
+					fileContent,
+					relativeTsConfigPath,
+					fact: factName,
+					cacheContext,
+				}),
+			)}.json`;
 
-			if (!allFilesFromCacheForFact.has(factName)) {
-				allFilesFromCacheForFact.set(factName, new Set());
-			}
-			allFilesFromCacheForFact.get(factName)?.add(filename);
-
-			const cacheHit = cachedFilesByFactName.get(factName)?.has(filename) ?? false;
-			if (cacheHit) {
-				const cacheEntry = await cache.readCacheEntry<unknown[]>(join(factName, filename));
-				if (cacheEntry) {
+			if (readCache && (cachedFilesByFactName.get(factName)?.has(filename) ?? false)) {
+				const cacheEntry = await cache.readCacheEntry<unknown[]>(join(factName, filename), {
+					touch: writeCache,
+				});
+				if (cacheEntry !== null) {
 					fact.accumulator.push(...cacheEntry);
+					continue;
 				}
-				continue;
 			}
 
 			const entries = fileLoadMapping.get(filepath) ?? [];
@@ -168,11 +237,20 @@ export async function collectASTFacts({
 			const result = fact.collector(sourceFile, file);
 			fact.accumulator.push(...result);
 
-			await cache.writeCacheEntry(factName, filenameForCaching, result);
+			if (writeCache) {
+				await cache.writeCacheEntry(factName, filenameForCaching, result);
+			}
 		}
 	}
 
-	await pruneStaleCacheEntries(cache, allFilesFromCacheForFact, factsToCollect);
+	if (writeCache) {
+		for (const factName of factsToCollect) {
+			await cache.pruneExpiredEntries(factName, {
+				maxAgeMs: FOURTEEN_DAYS_MS,
+				mode: 'sliding',
+			});
+		}
+	}
 
 	return {
 		algorithmicBindings:
@@ -215,26 +293,25 @@ async function* getFileContentFromTSConfigInBatch(tsConfigPath: string, batchSiz
 	}
 }
 
-function calculateCacheKey(fileContent: string, tsConfigPath: string, fact: string, cacheContext?: string): string {
-	const cacheKey = cacheContext
-		? `${fileContent}-${tsConfigPath}-${fact}-${cacheContext}`
-		: `${fileContent}-${tsConfigPath}-${fact}`;
-
-	return hashFileContent(cacheKey);
-}
-
-async function pruneStaleCacheEntries(
-	cache: LocalCache,
-	allFilesFromCacheForFact: Map<string, Set<string>>,
-	collectedFacts: string[],
-): Promise<void> {
-	for (const fact of collectedFacts) {
-		const allCacheFilesForFact = await cache.getFileList(fact);
-
-		for (const cacheFile of allCacheFilesForFact) {
-			if (!allFilesFromCacheForFact.get(fact)?.has(cacheFile)) {
-				await cache.deleteEntry(join(fact, cacheFile));
-			}
-		}
+export function calculateCacheKey({
+	collectorVersion,
+	relativeFilePath,
+	fileContent,
+	relativeTsConfigPath,
+	fact,
+	cacheContext,
+}: {
+	collectorVersion: string;
+	relativeFilePath: string;
+	fileContent: string;
+	relativeTsConfigPath: string;
+	fact: string;
+	cacheContext?: string;
+}): string {
+	const parts = [collectorVersion, relativeFilePath, fileContent, relativeTsConfigPath, fact];
+	if (cacheContext !== undefined) {
+		parts.push(cacheContext);
 	}
+
+	return hashFileContent(parts.join('\0'));
 }

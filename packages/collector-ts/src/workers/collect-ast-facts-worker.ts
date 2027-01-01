@@ -7,6 +7,8 @@ type WorkerData = {
 	config: TSInput;
 	projectRoot: string;
 	requiredFactKeys?: Set<keyof TSCollectedFacts>;
+	readCache?: boolean;
+	writeCache?: boolean;
 };
 
 wrapFunctionForThread<WorkerData, Awaited<ReturnType<typeof collectASTFacts>>>(async (workerData: WorkerData) =>

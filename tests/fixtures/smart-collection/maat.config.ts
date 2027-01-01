@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import type { Collector, Rule } from '@maat-tools/contracts';
+import { type Collector, LOGGER_BRAND, type Rule } from '@maat-tools/contracts';
 import { TSCollector } from '@maat-tools/collector-ts';
 
 const logPath = process.env['MAAT_SMART_COLLECTION_LOG'];
@@ -13,7 +13,10 @@ const observingCollector: Collector<'constants'> = {
 			await writeFile(logPath, JSON.stringify([...(requiredFactKeys ?? [])]), 'utf-8');
 		}
 
-		const tsCollector = new TSCollector({ tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json') });
+		const tsCollector = new TSCollector({
+			tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json'),
+			logger: { [LOGGER_BRAND]: true, warn: () => {} },
+		});
 		const { constants } = await tsCollector.collect({ requiredFactKeys });
 		return { constants };
 	},

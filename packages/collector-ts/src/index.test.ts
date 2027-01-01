@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { LOGGER_BRAND, type Logger } from '@maat-tools/contracts';
 import {
 	ALGORITHMIC_BINDINGS_CAPABILITY,
 	CALL_GRAPH_CAPABILITY,
@@ -13,18 +14,29 @@ import {
 import type { TSCollectedFacts } from './index';
 import { TSCollector } from './index';
 
+function makeTestLogger(): Logger & { readonly warnings: string[] } {
+	const warnings: string[] = [];
+	return {
+		[LOGGER_BRAND]: true,
+		warnings,
+		warn(message: string) {
+			warnings.push(message);
+		},
+	};
+}
+
 const FIXTURE_TSCONFIG = resolve(import.meta.dir, '../../../tests/fixtures/sample-project/tsconfig.json');
 
 // Collected once for the whole file — all FIXTURE_TSCONFIG tests share this result
 let sharedFacts: TSCollectedFacts;
 beforeAll(async () => {
-	const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+	const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 	sharedFacts = await collector.collect();
 });
 
 describe('TSCollector', () => {
 	test('advertises all supported facts', () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		expect(collector.provideFacts).toEqual([
 			CONSTANTS_CAPABILITY,
 			DEPENDS_ON_CAPABILITY,
@@ -109,7 +121,10 @@ const MULTI_PKG_B_TSCONFIG = resolve(MULTI_PROJECT_ROOT, 'pkg-b/tsconfig.json');
 describe('TSCollector — array of tsConfigFilePath', () => {
 	let multiProjectFacts: TSCollectedFacts;
 	beforeAll(async () => {
-		const collector = new TSCollector({ tsConfigFilePath: [MULTI_PKG_A_TSCONFIG, MULTI_PKG_B_TSCONFIG] });
+		const collector = new TSCollector({
+			tsConfigFilePath: [MULTI_PKG_A_TSCONFIG, MULTI_PKG_B_TSCONFIG],
+			logger: makeTestLogger(),
+		});
 		multiProjectFacts = await collector.collect();
 	});
 
@@ -142,7 +157,10 @@ describe('TSCollector — array of tsConfigFilePath', () => {
 describe('TSCollector — glob in tsConfigFilePath', () => {
 	let globFacts: TSCollectedFacts;
 	beforeAll(async () => {
-		const collector = new TSCollector({ tsConfigFilePath: `${MULTI_PROJECT_ROOT}/*/tsconfig.json` });
+		const collector = new TSCollector({
+			tsConfigFilePath: `${MULTI_PROJECT_ROOT}/*/tsconfig.json`,
+			logger: makeTestLogger(),
+		});
 		globFacts = await collector.collect();
 	});
 
@@ -173,7 +191,7 @@ const CROSS_PACKAGE_TSCONFIG = resolve(import.meta.dir, '../../../tests/fixtures
 describe('TSCollector.collect() — cross-package specifier normalization', () => {
 	let crossPackageFacts: TSCollectedFacts;
 	beforeAll(async () => {
-		const collector = new TSCollector({ tsConfigFilePath: CROSS_PACKAGE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: CROSS_PACKAGE_TSCONFIG, logger: makeTestLogger() });
 		crossPackageFacts = await collector.collect();
 	});
 
@@ -217,7 +235,7 @@ describe('TSCollector.collect() — cross-package specifier normalization', () =
 
 describe('TSCollector.collect() — algorithmicBindings fact', () => {
 	test('provides algorithmicBindings in provideFacts', () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		expect(collector.provideFacts).toContain(ALGORITHMIC_BINDINGS_CAPABILITY);
 	});
 
@@ -230,6 +248,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 		beforeAll(async () => {
 			const collector = new TSCollector({
 				tsConfigFilePath: FIXTURE_TSCONFIG,
+				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
 						id: 'pack-unpack',
@@ -264,6 +283,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 		beforeAll(async () => {
 			const collector = new TSCollector({
 				tsConfigFilePath: FIXTURE_TSCONFIG,
+				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
 						id: 'hash-verify',
@@ -285,6 +305,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 		beforeAll(async () => {
 			const collector = new TSCollector({
 				tsConfigFilePath: FIXTURE_TSCONFIG,
+				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
 						id: 'pack-unpack',
@@ -323,6 +344,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 
 			const collector = new TSCollector({
 				tsConfigFilePath: tsConfigPath,
+				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
 						id: 'date-format',
@@ -368,6 +390,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 
 			const collector = new TSCollector({
 				tsConfigFilePath: tsConfigPath,
+				logger: makeTestLogger(),
 				algorithmicPatterns: [
 					{
 						id: 'pack-unpack',
@@ -404,7 +427,7 @@ describe('TSCollector.collect() — algorithmicBindings fact', () => {
 
 describe('TSCollector.collect() — callGraph fact', () => {
 	test('provides callGraph in provideFacts', () => {
-		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG });
+		const collector = new TSCollector({ tsConfigFilePath: FIXTURE_TSCONFIG, logger: makeTestLogger() });
 		expect(collector.provideFacts).toContain(CALL_GRAPH_CAPABILITY);
 	});
 
@@ -417,6 +440,7 @@ describe('TSCollector.collect() — callGraph fact', () => {
 		const collector = new TSCollector({
 			tsConfigFilePath: FIXTURE_TSCONFIG,
 			callGraph: { timeout: 0 },
+			logger: makeTestLogger(),
 		});
 		await expect(collector.collect({ requiredFactKeys: new Set([CALL_GRAPH_CAPABILITY]) })).rejects.toThrow(
 			/Call graph collection failed — jelly reported:/,
@@ -424,24 +448,31 @@ describe('TSCollector.collect() — callGraph fact', () => {
 	});
 
 	test('applies exclude patterns to callGraph entryFiles and returns empty graph when all files are excluded', async () => {
+		const permissionsLogger = makeTestLogger();
 		const excludingPermissions = new TSCollector({
 			tsConfigFilePath: FIXTURE_TSCONFIG,
 			exclude: ['**/permissions.ts'],
+			logger: permissionsLogger,
 		});
 		const permissionsExcludedFacts = await excludingPermissions.collect({
 			requiredFactKeys: new Set([CALL_GRAPH_CAPABILITY]),
 		});
 		expect(permissionsExcludedFacts.callGraph.nodes.length).toBeGreaterThan(0);
 		expect(permissionsExcludedFacts.callGraph.nodes.some((node) => node.file.endsWith('permissions.ts'))).toBe(false);
+		expect(permissionsLogger.warnings).toHaveLength(0);
 
+		const allExcludedLogger = makeTestLogger();
 		const excludingAll = new TSCollector({
 			tsConfigFilePath: FIXTURE_TSCONFIG,
 			exclude: ['**/*.ts'],
+			logger: allExcludedLogger,
 		});
 		const allExcludedFacts = await excludingAll.collect({
 			requiredFactKeys: new Set([CALL_GRAPH_CAPABILITY]),
 		});
 		expect(allExcludedFacts.callGraph).toEqual({ nodes: [], edges: [] });
+		expect(allExcludedLogger.warnings).toHaveLength(1);
+		expect(allExcludedLogger.warnings[0]).toMatch(/no entry files/i);
 	});
 });
 
@@ -457,7 +488,7 @@ describe('TSCollector.collect() — mixed type-only imports deduplication', () =
 		await writeFile(resolve(srcDir, 'dep.ts'), 'export type Foo = string;\nexport const bar = 1;\n');
 		await writeFile(resolve(srcDir, 'index.ts'), "import { type Foo, bar } from './dep';\nexport const x = bar;\n");
 
-		const collector = new TSCollector({ tsConfigFilePath: tsConfigPath });
+		const collector = new TSCollector({ tsConfigFilePath: tsConfigPath, logger: makeTestLogger() });
 		mixedFacts = await collector.collect();
 	});
 

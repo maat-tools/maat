@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import type { Logger } from '@maat-tools/contracts';
 import type { CallEdge, CallGraph, CallNode } from '@maat-tools/vocabulary';
 import { execa } from 'execa';
 import { toProjectRelativePath } from './dependencies';
@@ -10,9 +11,10 @@ import { createLocation } from './utils';
 export async function collectCallGraph(
 	entryFiles: string[],
 	projectRoot: string,
-	options: { maxIndirections?: number; timeout?: number },
+	options: { maxIndirections?: number; timeout?: number; logger: Logger },
 ): Promise<CallGraph> {
 	if (entryFiles.length === 0) {
+		options.logger.warn('TSCollector: no entry files matched for callGraph; returning an empty call graph.');
 		return { nodes: [], edges: [] };
 	}
 

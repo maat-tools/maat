@@ -1,5 +1,11 @@
 import { dirname, resolve } from 'node:path';
-import { type Collector, defineCollector, type FactRegistry } from '@maat-tools/contracts';
+import {
+	type Collector,
+	defineCollector,
+	type FactRegistry,
+	type Logger,
+	type PluginContext,
+} from '@maat-tools/contracts';
 import { isMatch, resolveProjectRoot, ThreadRunner } from '@maat-tools/utils';
 import {
 	ALGORITHMIC_BINDINGS_CAPABILITY,
@@ -44,6 +50,10 @@ export type TSInput = {
 	};
 };
 
+export type TSCollectorOptions = TSInput & {
+	logger: Logger;
+};
+
 async function expandGlobs(patterns: string[], rootDir: string): Promise<string[]> {
 	const results: string[] = [];
 	for (const pattern of patterns) {
@@ -81,7 +91,14 @@ export class TSCollector
 		CALL_GRAPH_CAPABILITY,
 	] as const;
 
-	public constructor(private readonly config: TSInput) {}
+	private readonly config: TSInput;
+	private readonly logger: Logger;
+
+	public constructor(options: TSCollectorOptions) {
+		const { logger, ...config } = options;
+		this.config = config;
+		this.logger = logger;
+	}
 
 	public async collect({
 		requiredFactKeys,
@@ -207,7 +224,10 @@ export class TSCollector
 			excludePatterns: this.config.exclude ?? [],
 		});
 
-		return collectCallGraph(entryFiles, projectRoot, this.config.callGraph ?? {});
+		return collectCallGraph(entryFiles, projectRoot, {
+			...this.config.callGraph,
+			logger: this.logger,
+		});
 	}
 
 	private getCallGraphEntryFiles({
@@ -245,4 +265,6 @@ declare module '@maat-tools/contracts' {
 	}
 }
 
-export default defineCollector((config: TSInput) => new TSCollector(config));
+export default defineCollector(
+	(config: TSInput, context: PluginContext) => new TSCollector({ ...config, logger: context.logger }),
+);

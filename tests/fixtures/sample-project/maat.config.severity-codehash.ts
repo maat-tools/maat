@@ -1,5 +1,4 @@
 import { resolve } from 'node:path';
-import { TSCollector } from '@maat-tools/collector-ts';
 import { defineRule } from '@maat-tools/contracts';
 
 const ledgerPath = process.env['MAAT_TEST_LEDGER'];
@@ -25,7 +24,7 @@ const severityCodeHashRule = defineRule(() => ({
 
 export default {
 	check: { strict: false },
-	collectors: [new TSCollector({ tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json') })],
+	collectors: [['@maat-tools/collector-ts', { tsConfigFilePath: resolve(import.meta.dir, 'tsconfig.json') }]],
 	rules: [severityCodeHashRule()],
 	...(ledgerPath ? { ledger: ['@maat-tools/file-ledger', { path: ledgerPath }] } : {}),
 };

@@ -1,6 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import { type Collector, defineCollector, type FactRegistry } from '@maat-tools/contracts';
-import { resolveProjectRoot, ThreadRunner } from '@maat-tools/utils';
+import { isMatch, resolveProjectRoot, ThreadRunner } from '@maat-tools/utils';
 import {
 	ALGORITHMIC_BINDINGS_CAPABILITY,
 	type AlgorithmicBinding,
@@ -21,6 +21,7 @@ import {
 import { glob } from 'tinyglobby';
 import ts from 'typescript';
 import { collectCallGraph } from './call-graph';
+import { toProjectRelativePath } from './dependencies';
 
 export type TSCollectedFacts = Pick<
 	FactRegistry,
@@ -92,15 +93,13 @@ export class TSCollector
 			: [this.config.tsConfigFilePath];
 		const projectRoot = resolveProjectRoot();
 		const tsConfigPaths = await expandGlobs(rawPatterns, projectRoot);
-		const includedFiles: string[] = tsConfigPaths.flatMap((tsConfigPath) => this.getFilepathsForTSConfig(tsConfigPath));
 
 		const worker = new ThreadRunner('@maat-tools/collector-ts/ast-worker');
 
 		const [callGraph, astFacts] = await Promise.all([
-			this.collectCallGraphSafely({
-				entryFiles: includedFiles,
+			this.collectCallGraphIfRequired({
+				tsConfigPaths,
 				projectRoot,
-				options: this.config.callGraph ?? {},
 				requiredFactKeys,
 			}),
 			Promise.all(
@@ -189,26 +188,47 @@ export class TSCollector
 		return deduplicated;
 	}
 
-	private async collectCallGraphSafely({
-		entryFiles,
-		options,
+	private async collectCallGraphIfRequired({
+		tsConfigPaths,
 		projectRoot,
 		requiredFactKeys,
 	}: {
-		entryFiles: string[];
+		tsConfigPaths: string[];
 		projectRoot: string;
-		options: { maxIndirections?: number; timeout?: number };
-		requiredFactKeys?: Set<string>;
+		requiredFactKeys?: Set<keyof TSCollectedFacts>;
 	}): Promise<CallGraph> {
 		if (requiredFactKeys && !requiredFactKeys.has(CALL_GRAPH_CAPABILITY)) {
 			return { nodes: [], edges: [] };
 		}
 
-		try {
-			return await collectCallGraph(entryFiles, projectRoot, options);
-		} catch {
-			return { nodes: [], edges: [] };
+		const entryFiles = this.getCallGraphEntryFiles({
+			tsConfigPaths,
+			projectRoot,
+			excludePatterns: this.config.exclude ?? [],
+		});
+
+		return collectCallGraph(entryFiles, projectRoot, this.config.callGraph ?? {});
+	}
+
+	private getCallGraphEntryFiles({
+		tsConfigPaths,
+		projectRoot,
+		excludePatterns,
+	}: {
+		tsConfigPaths: string[];
+		projectRoot: string;
+		excludePatterns: string[];
+	}): string[] {
+		const uniqueFiles = new Set<string>();
+		for (const tsConfigPath of tsConfigPaths) {
+			for (const filepath of this.getFilepathsForTSConfig(tsConfigPath)) {
+				if (!isMatch(toProjectRelativePath(projectRoot, filepath), excludePatterns)) {
+					uniqueFiles.add(filepath);
+				}
+			}
 		}
+
+		return Array.from(uniqueFiles);
 	}
 
 	private getFilepathsForTSConfig(tsConfigPath: string): string[] {

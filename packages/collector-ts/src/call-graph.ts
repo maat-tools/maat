@@ -1,18 +1,32 @@
+import { randomUUID } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import type { CallEdge, CallGraph, CallNode } from '@maat-tools/vocabulary';
 import { execa } from 'execa';
 import { toProjectRelativePath } from './dependencies';
+import { createLocation } from './utils';
 
 export async function collectCallGraph(
 	entryFiles: string[],
 	projectRoot: string,
 	options: { maxIndirections?: number; timeout?: number },
 ): Promise<CallGraph> {
-	const tmpFile = resolve(tmpdir(), `maat-cg-${Date.now()}.json`);
+	if (entryFiles.length === 0) {
+		return { nodes: [], edges: [] };
+	}
 
-	const jellyArgs = ['--ignore-dependencies', '-j', tmpFile, '--no-print-progress', ...entryFiles];
+	const tmpFile = resolve(tmpdir(), `maat-cg-${randomUUID()}.json`);
+
+	const jellyArgs = [
+		'--basedir',
+		projectRoot,
+		'--ignore-dependencies',
+		'-j',
+		tmpFile,
+		'--no-print-progress',
+		...entryFiles,
+	];
 
 	if (options.maxIndirections !== undefined) {
 		jellyArgs.push('--max-indirections', String(options.maxIndirections));
@@ -139,7 +153,7 @@ function mapJellyToMaat(
 ): CallGraph {
 	const nodes: CallNode[] = [];
 	const edges: CallEdge[] = [];
-	const files = jellyCg.files.map((f) => toProjectRelativePath(projectRoot, f));
+	const files = jellyCg.files.map((f) => toProjectRelativePath(projectRoot, resolve(projectRoot, f)));
 
 	const functionData = new Map<number, { id: string; range: JellyRange }>();
 
@@ -161,7 +175,7 @@ function mapJellyToMaat(
 		}
 
 		const line = range.startLine;
-		const column = range.startCol - 1;
+		const column = range.startCol;
 		const id = `${file}:${line}:${column}`;
 		functionData.set(index, { id, range });
 
@@ -170,7 +184,7 @@ function mapJellyToMaat(
 			file,
 			name: `function_${index}`,
 			kind: 'function',
-			location: { file, line, column },
+			location: createLocation({ file, line, column }),
 		});
 	}
 
@@ -203,11 +217,11 @@ function mapJellyToMaat(
 		edges.push({
 			callerId,
 			calleeId,
-			location: {
+			location: createLocation({
 				file: callFile,
 				line: callRange.startLine,
-				column: callRange.startCol - 1,
-			},
+				column: callRange.startCol,
+			}),
 		});
 	}
 

@@ -412,6 +412,37 @@ describe('TSCollector.collect() — callGraph fact', () => {
 		expect(Array.isArray(sharedFacts.callGraph.nodes)).toBe(true);
 		expect(Array.isArray(sharedFacts.callGraph.edges)).toBe(true);
 	});
+
+	test('rejects with jelly stderr when callGraph is required and jelly fails', async () => {
+		const collector = new TSCollector({
+			tsConfigFilePath: FIXTURE_TSCONFIG,
+			callGraph: { timeout: 0 },
+		});
+		await expect(collector.collect({ requiredFactKeys: new Set([CALL_GRAPH_CAPABILITY]) })).rejects.toThrow(
+			/Call graph collection failed — jelly reported:/,
+		);
+	});
+
+	test('applies exclude patterns to callGraph entryFiles and returns empty graph when all files are excluded', async () => {
+		const excludingPermissions = new TSCollector({
+			tsConfigFilePath: FIXTURE_TSCONFIG,
+			exclude: ['**/permissions.ts'],
+		});
+		const permissionsExcludedFacts = await excludingPermissions.collect({
+			requiredFactKeys: new Set([CALL_GRAPH_CAPABILITY]),
+		});
+		expect(permissionsExcludedFacts.callGraph.nodes.length).toBeGreaterThan(0);
+		expect(permissionsExcludedFacts.callGraph.nodes.some((node) => node.file.endsWith('permissions.ts'))).toBe(false);
+
+		const excludingAll = new TSCollector({
+			tsConfigFilePath: FIXTURE_TSCONFIG,
+			exclude: ['**/*.ts'],
+		});
+		const allExcludedFacts = await excludingAll.collect({
+			requiredFactKeys: new Set([CALL_GRAPH_CAPABILITY]),
+		});
+		expect(allExcludedFacts.callGraph).toEqual({ nodes: [], edges: [] });
+	});
 });
 
 describe('TSCollector.collect() — mixed type-only imports deduplication', () => {

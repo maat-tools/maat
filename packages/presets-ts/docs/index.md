@@ -37,7 +37,6 @@ algorithmicPatterns: [packUnpackPattern, hashAlgorithmPattern]
 | `fileEncodingPattern` | `file-encoding` | `readFile(*, enc)` + `writeFile(*, *, enc)` |
 | `hashAlgorithmPattern` | `hash-algo` | `createHash(algo)` repeated across files |
 | `bufferEncodingPattern` | `buffer-encoding` | `Buffer.from(*, enc)` + `buf.toString(enc)` |
-| `dateFormatPattern` | `date-format` | `date.toISOString()` + `new Date(str)` |
 
 ## Extending
 

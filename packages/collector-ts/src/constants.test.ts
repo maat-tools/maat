@@ -62,4 +62,23 @@ describe('collectConstants()', () => {
 		expect(constant?.location.file).toBe(file);
 		expect(constant?.location.line).toBe(1);
 	});
+
+	test('skips string literals inside require and dynamic import calls', () => {
+		const { sourceFile, file } = projectFromSource('const a = require("./a"); const b = import("./b");');
+		const constants = collectConstants(sourceFile, file);
+		expect(constants).toHaveLength(0);
+	});
+
+	test('skips literals inside LiteralType definitions', () => {
+		const { sourceFile, file } = projectFromSource('type Status = "active" | "inactive" | -1 | 0;');
+		const constants = collectConstants(sourceFile, file);
+		expect(constants).toHaveLength(0);
+	});
+
+	test('preserves minus sign on negative numeric literals', () => {
+		const { sourceFile, file } = projectFromSource('const offset = -1;');
+		const [constant] = collectConstants(sourceFile, file);
+		expect(constant?.kind).toBe('number');
+		expect(constant?.value).toBe('-1');
+	});
 });

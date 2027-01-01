@@ -156,4 +156,43 @@ describe('collectAlgorithmicBindings()', () => {
 		]);
 		expect(binding?.patternRolesCount).toBe(2);
 	});
+
+	test('uses 1-based column within line for binding location', () => {
+		const { sourceFile, file } = projectFromSource('const a = 1;\n      "x,y".split(",");');
+		const [binding] = collectAlgorithmicBindings(sourceFile, file, [
+			{
+				id: 'pack-unpack',
+				roles: ['unpacker'],
+				matchers: [{ role: 'unpacker', functionPattern: '\\.split$', literalArgIndex: 0 }],
+			},
+		]);
+		expect(binding?.location.line).toBe(2);
+		expect(binding?.location.column).toBe(7);
+	});
+
+	test('throws explicit error when non-template matcher omits literalArgIndex', () => {
+		const { sourceFile, file } = projectFromSource('date.toISOString();');
+		expect(() =>
+			collectAlgorithmicBindings(sourceFile, file, [
+				{
+					id: 'date-format',
+					roles: ['formatter'],
+					matchers: [{ role: 'formatter', functionPattern: '\\.toISOString$' }],
+				},
+			]),
+		).toThrow(/date-format.*formatter/);
+	});
+
+	test('throws explicit error when matcher functionPattern is an invalid regex', () => {
+		const { sourceFile, file } = projectFromSource('foo("a");');
+		expect(() =>
+			collectAlgorithmicBindings(sourceFile, file, [
+				{
+					id: 'broken-pattern',
+					roles: ['caller'],
+					matchers: [{ role: 'caller', functionPattern: '[unclosed', literalArgIndex: 0 }],
+				},
+			]),
+		).toThrow(/broken-pattern.*caller/);
+	});
 });

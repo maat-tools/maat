@@ -52,7 +52,7 @@ export async function collectASTFacts({
 	const availableFacts = new Map<
 		string,
 		{
-			collector: <T>(sourceFile: SourceFile, filepath: string) => T[];
+			collector: (sourceFile: SourceFile, filepath: string) => unknown[];
 			accumulator: unknown[];
 			cacheContext?: unknown;
 		}
@@ -60,8 +60,8 @@ export async function collectASTFacts({
 		[
 			DEPENDS_ON_CAPABILITY,
 			{
-				collector: <T>(sourceFile: SourceFile, filepath: string) =>
-					collectDependsOn(sourceFile, filepath) as unknown as T[],
+				collector: (sourceFile: SourceFile, filepath: string) =>
+					collectDependsOn({ sourceFile, file: filepath, projectRoot }),
 				accumulator: [],
 			},
 		],

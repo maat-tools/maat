@@ -13,6 +13,19 @@ describe('makeLocation()', () => {
 		const location = makeLocation('src/index.ts', node);
 		expect(location.file).toBe('src/index.ts');
 		expect(location.line).toBe(1);
-		expect(typeof location.column).toBe('number');
+		expect(location.column).toBe(7);
+	});
+
+	test('returns 1-based column within line on subsequent lines', () => {
+		const project = new Project({ useInMemoryFileSystem: true });
+		const sourceFile = project.createSourceFile('src/index.ts', 'const a = 1;\n      const target = 2;');
+		const node = sourceFile.getVariableDeclaration('target');
+		if (!node) {
+			throw new Error('expected a variable declaration');
+		}
+		const location = makeLocation('src/index.ts', node.getParent().getParent());
+		expect(location.file).toBe('src/index.ts');
+		expect(location.line).toBe(2);
+		expect(location.column).toBe(7);
 	});
 });

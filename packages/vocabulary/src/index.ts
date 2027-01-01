@@ -66,6 +66,7 @@ export type FunctionSignature = {
 	};
 	location: SourceLocation;
 	exported: boolean;
+	codeHash: string;
 };
 
 export type CallNodeKind = 'function' | 'method' | 'class' | 'module';

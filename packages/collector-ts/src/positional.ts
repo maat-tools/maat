@@ -1,20 +1,21 @@
 import type { PositionalAccess, PositionalSource } from '@maat-tools/vocabulary';
 import {
-	type ArrayBindingPattern,
-	type ArrayLiteralExpression,
-	type AsExpression,
-	type CallExpression,
-	type Node,
-	type NumericLiteral,
+	type ArrowFunction,
+	type FunctionDeclaration,
+	type FunctionExpression,
+	type MethodDeclaration,
+	Node,
 	type SourceFile,
 	SyntaxKind,
 	type TupleTypeNode,
-	type VariableDeclaration,
+	type TypeNode,
 } from 'ts-morph';
 import { toProjectRelativePath } from './dependencies';
 import { makeLocation } from './utils';
 
 const POSITIONAL_API_CALLS = ['split', 'match', 'matchAll', 'Object.values', 'Object.entries'];
+
+type FunctionLikeNode = FunctionDeclaration | MethodDeclaration | ArrowFunction | FunctionExpression;
 
 function isPositionalApiCall(name: string): boolean {
 	return POSITIONAL_API_CALLS.some((api) => name.endsWith(`.${api}`) || name === api);
@@ -25,7 +26,32 @@ function heterogeneous(positions: { type: string }[]): boolean {
 }
 
 function tupleNodePositions(node: TupleTypeNode): { index: number; type: string }[] {
-	return node.getElements().map((el, i) => ({ index: i, type: (el as { getText(): string }).getText() }));
+	return node.getElements().map((el, i) => ({ index: i, type: el.getText() }));
+}
+
+function unwrapPromiseTypeNode(typeNode: TypeNode | undefined): TypeNode | undefined {
+	let current = typeNode;
+	while (current && Node.isTypeReference(current) && current.getTypeName().getText() === 'Promise') {
+		const [inner] = current.getTypeArguments();
+		if (!inner) {
+			break;
+		}
+		current = inner;
+	}
+	return current;
+}
+
+function formatOriginName(decl: Node, symbolName: string): string {
+	if (Node.isMethodDeclaration(decl)) {
+		const parent = decl.getParent();
+		if (Node.isClassDeclaration(parent)) {
+			const className = parent.getName();
+			if (className) {
+				return `${className}.${symbolName}`;
+			}
+		}
+	}
+	return symbolName;
 }
 
 function resolveOrigin(expr: Node, rootDir: string): { file: string; name: string } | undefined {
@@ -40,31 +66,80 @@ function resolveOrigin(expr: Node, rootDir: string): { file: string; name: strin
 		return undefined;
 	}
 
-	if (firstDecl.getKind() === SyntaxKind.VariableDeclaration) {
-		const initializer = (firstDecl as VariableDeclaration).getInitializer();
+	if (Node.isVariableDeclaration(firstDecl)) {
+		const initializer = firstDecl.getInitializer();
 
-		if (initializer?.getKind() === SyntaxKind.CallExpression) {
-			const calleeRaw = (initializer as CallExpression).getExpression().getSymbol();
+		if (Node.isCallExpression(initializer)) {
+			const calleeRaw = initializer.getExpression().getSymbol();
 			const calleeSym = calleeRaw?.getAliasedSymbol() ?? calleeRaw;
 			const [calleeDecl] = calleeSym?.getDeclarations() ?? [];
 			if (calleeSym && calleeDecl) {
 				return {
-					file: toProjectRelativePath(rootDir, calleeDecl.getSourceFile().getFilePath() as string),
-					name: calleeSym.getName(),
+					file: toProjectRelativePath(rootDir, calleeDecl.getSourceFile().getFilePath()),
+					name: formatOriginName(calleeDecl, calleeSym.getName()),
 				};
 			}
 		}
 	}
 
 	return {
-		file: toProjectRelativePath(rootDir, firstDecl.getSourceFile().getFilePath() as string),
-		name: sym.getName(),
+		file: toProjectRelativePath(rootDir, firstDecl.getSourceFile().getFilePath()),
+		name: formatOriginName(firstDecl, sym.getName()),
 	};
+}
+
+function extractFunctionPositionalSource({
+	func,
+	file,
+	name,
+	locationNode,
+}: {
+	func: FunctionLikeNode;
+	file: string;
+	name: string;
+	locationNode: Node;
+}): PositionalSource | undefined {
+	const location = makeLocation(file, locationNode);
+	const returnTypeNode = unwrapPromiseTypeNode(func.getReturnTypeNode());
+
+	if (Node.isTupleTypeNode(returnTypeNode)) {
+		const positions = tupleNodePositions(returnTypeNode);
+		return { file, type: 'function', name, positions, isHeterogeneous: heterogeneous(positions), location };
+	}
+
+	if (Node.isArrowFunction(func)) {
+		const body = func.getBody();
+		if (Node.isArrayLiteralExpression(body)) {
+			const elements = body.getElements();
+			if (elements.length > 0) {
+				const positions = elements.map((el, i) => ({ index: i, type: el.getType().getText(el) }));
+				return { file, type: 'function', name, positions, isHeterogeneous: heterogeneous(positions), location };
+			}
+		}
+	}
+
+	for (const ret of func.getDescendantsOfKind(SyntaxKind.ReturnStatement)) {
+		const expr = ret.getExpression();
+		if (!Node.isArrayLiteralExpression(expr)) {
+			continue;
+		}
+
+		const elements = expr.getElements();
+		if (!elements.length) {
+			continue;
+		}
+
+		const positions = elements.map((el, i) => ({ index: i, type: el.getType().getText(el) }));
+		return { file, type: 'function', name, positions, isHeterogeneous: heterogeneous(positions), location };
+	}
+
+	return undefined;
 }
 
 export function collectPositionalSources(sourceFile: SourceFile, file: string): PositionalSource[] {
 	const sources: PositionalSource[] = [];
 	const sourceMap = new Map<string, PositionalSource>();
+	const functionVariableDecls = new Set<Node>();
 
 	function pushSource(source: PositionalSource): void {
 		sources.push(source);
@@ -72,41 +147,44 @@ export function collectPositionalSources(sourceFile: SourceFile, file: string): 
 	}
 
 	for (const func of sourceFile.getFunctions()) {
-		const returnTypeNode = func.getReturnTypeNode();
-		const name = func.getName() ?? 'anonymous';
-		const location = makeLocation(file, func);
+		const source = extractFunctionPositionalSource({
+			func,
+			file,
+			name: func.getName() ?? 'anonymous',
+			locationNode: func,
+		});
+		if (source) {
+			pushSource(source);
+		}
+	}
 
-		if (returnTypeNode?.getKind() === SyntaxKind.TupleType) {
-			const positions = tupleNodePositions(returnTypeNode as TupleTypeNode);
-
-			pushSource({ file, type: 'function', name, positions, isHeterogeneous: heterogeneous(positions), location });
-		} else {
-			for (const ret of func.getDescendantsOfKind(SyntaxKind.ReturnStatement)) {
-				const expr = ret.getExpression();
-				if (expr?.getKind() !== SyntaxKind.ArrayLiteralExpression) {
-					continue;
-				}
-
-				const elements = (expr as ArrayLiteralExpression).getElements();
-				if (!elements.length) {
-					continue;
-				}
-
-				const positions = elements.map((el, i) => ({ index: i, type: el.getType().getText(el) }));
-				pushSource({ file, type: 'function', name, positions, isHeterogeneous: heterogeneous(positions), location });
-				break;
+	for (const statement of sourceFile.getVariableStatements()) {
+		for (const decl of statement.getDeclarations()) {
+			const initializer = decl.getInitializer();
+			if (!initializer || (!Node.isArrowFunction(initializer) && !Node.isFunctionExpression(initializer))) {
+				continue;
+			}
+			functionVariableDecls.add(decl);
+			const source = extractFunctionPositionalSource({
+				func: initializer,
+				file,
+				name: decl.getName(),
+				locationNode: decl,
+			});
+			if (source) {
+				pushSource(source);
 			}
 		}
 	}
 
 	for (const classDecl of sourceFile.getClasses()) {
 		for (const method of classDecl.getMethods()) {
-			const returnTypeNode = method.getReturnTypeNode();
-			if (returnTypeNode?.getKind() !== SyntaxKind.TupleType) {
+			const returnTypeNode = unwrapPromiseTypeNode(method.getReturnTypeNode());
+			if (!Node.isTupleTypeNode(returnTypeNode)) {
 				continue;
 			}
 
-			const positions = tupleNodePositions(returnTypeNode as TupleTypeNode);
+			const positions = tupleNodePositions(returnTypeNode);
 			pushSource({
 				file,
 				type: 'function',
@@ -119,6 +197,9 @@ export function collectPositionalSources(sourceFile: SourceFile, file: string): 
 	}
 
 	for (const varDecl of sourceFile.getVariableDeclarations()) {
+		if (functionVariableDecls.has(varDecl)) {
+			continue;
+		}
 		const initializer = varDecl.getInitializer();
 		if (!initializer) {
 			continue;
@@ -127,22 +208,22 @@ export function collectPositionalSources(sourceFile: SourceFile, file: string): 
 		const name = varDecl.getName();
 		const location = makeLocation(file, varDecl);
 
-		if (initializer.getKind() === SyntaxKind.ArrayLiteralExpression) {
-			const positions = (initializer as ArrayLiteralExpression).getElements().map((el, i) => ({
+		if (Node.isArrayLiteralExpression(initializer)) {
+			const positions = initializer.getElements().map((el, i) => ({
 				index: i,
 				type: el.getType().getBaseTypeOfLiteralType().getText(el),
 			}));
 			pushSource({ file, type: 'variable', name, positions, isHeterogeneous: heterogeneous(positions), location });
-		} else if (initializer.getKind() === SyntaxKind.AsExpression) {
-			const typeNode = (initializer as AsExpression).getTypeNode();
-			if (typeNode?.getKind() !== SyntaxKind.TupleType) {
+		} else if (Node.isAsExpression(initializer)) {
+			const typeNode = initializer.getTypeNode();
+			if (!Node.isTupleTypeNode(typeNode)) {
 				continue;
 			}
 
-			const positions = tupleNodePositions(typeNode as TupleTypeNode);
+			const positions = tupleNodePositions(typeNode);
 			pushSource({ file, type: 'variable', name, positions, isHeterogeneous: heterogeneous(positions), location });
-		} else if (initializer.getKind() === SyntaxKind.CallExpression) {
-			const calledName = (initializer as CallExpression).getExpression().getText();
+		} else if (Node.isCallExpression(initializer)) {
+			const calledName = initializer.getExpression().getText();
 			const source = sourceMap.get(calledName);
 			if (source) {
 				pushSource({
@@ -174,13 +255,13 @@ export function collectPositionalAccesses(sourceFile: SourceFile, file: string, 
 
 	for (const node of sourceFile.getDescendantsOfKind(SyntaxKind.ElementAccessExpression)) {
 		const argument = node.getArgumentExpression();
-		if (!argument) {
+		if (!argument || argument.getKind() === SyntaxKind.StringLiteral) {
 			continue;
 		}
 
 		const expr = node.getExpression();
-		const isCall = expr.getKind() === SyntaxKind.CallExpression;
-		const targetExpr = isCall ? (expr as CallExpression).getExpression() : expr;
+		const isCall = Node.isCallExpression(expr);
+		const targetExpr = isCall ? expr.getExpression() : expr;
 		const name = isCall ? expr.getText().replace(/\(.*\)$/, '') : expr.getText();
 		const base = {
 			file,
@@ -193,16 +274,13 @@ export function collectPositionalAccesses(sourceFile: SourceFile, file: string, 
 
 		accesses.push({
 			...base,
-			accessedIndex:
-				argument.getKind() === SyntaxKind.NumericLiteral
-					? parseInt((argument as NumericLiteral).getLiteralText(), 10)
-					: argument.getText(),
+			accessedIndex: Node.isNumericLiteral(argument) ? parseInt(argument.getLiteralText(), 10) : argument.getText(),
 		});
 	}
 
 	for (const varDecl of sourceFile.getVariableDeclarations()) {
 		const nameNode = varDecl.getNameNode();
-		if (nameNode.getKind() !== SyntaxKind.ArrayBindingPattern) {
+		if (!Node.isArrayBindingPattern(nameNode)) {
 			continue;
 		}
 
@@ -211,10 +289,10 @@ export function collectPositionalAccesses(sourceFile: SourceFile, file: string, 
 			continue;
 		}
 
-		const isCall = initializer.getKind() === SyntaxKind.CallExpression;
-		const targetExpr = isCall ? (initializer as CallExpression).getExpression() : initializer;
-		const name = isCall ? (initializer as CallExpression).getExpression().getText() : initializer.getText();
-		const elements = (nameNode as ArrayBindingPattern).getElements();
+		const isCall = Node.isCallExpression(initializer);
+		const targetExpr = isCall ? initializer.getExpression() : initializer;
+		const name = isCall ? initializer.getExpression().getText() : initializer.getText();
+		const elements = nameNode.getElements();
 
 		for (let i = 0; i < elements.length; i++) {
 			accesses.push({

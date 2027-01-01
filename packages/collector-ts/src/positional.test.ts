@@ -236,4 +236,48 @@ describe('collectPositionalAccesses()', () => {
 		expect(typeof access?.accessedIndex).toBe('number');
 		expect(access?.location.line).toBeGreaterThan(0);
 	});
+
+	test('captures Promise<[tuple]> class method source, ClassName.method origin, and ignores string-literal element access', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			class UserService {
+				async getPair(): Promise<[string, number]> {
+					return ['ok', 200];
+				}
+			}
+			async function run(service: UserService, map: Record<string, string>) {
+				const pair = await service.getPair();
+				const first = pair[0];
+				const direct = (await service.getPair())[1];
+				const directCall = service.getPair();
+				const keyed = map['chave'];
+				return [first, direct, directCall[0], keyed];
+			}
+		`);
+		const sources = collectPositionalSources(sourceFile, file);
+		const methodSource = sources.find((s) => s.name === 'UserService.getPair');
+		expect(methodSource).toBeDefined();
+		expect(methodSource?.positions).toEqual([
+			{ index: 0, type: 'string' },
+			{ index: 1, type: 'number' },
+		]);
+		expect(methodSource?.isHeterogeneous).toBe(true);
+
+		const accesses = collectPositionalAccesses(sourceFile, file, '/');
+		const directCallAccess = accesses.find((a) => a.name === 'directCall' && a.accessedIndex === 0);
+		expect(directCallAccess?.origin?.name).toBe('UserService.getPair');
+		expect(accesses.find((a) => a.name === 'map')).toBeUndefined();
+	});
+
+	test('captures module-scope arrow function returning tuple as positional source', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			export const getPair = async (): Promise<[string, number]> => ['ok', 1];
+		`);
+		const source = collectPositionalSources(sourceFile, file).find((s) => s.name === 'getPair');
+		expect(source).toBeDefined();
+		expect(source?.type).toBe('function');
+		expect(source?.positions).toEqual([
+			{ index: 0, type: 'string' },
+			{ index: 1, type: 'number' },
+		]);
+	});
 });

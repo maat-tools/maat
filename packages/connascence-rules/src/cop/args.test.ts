@@ -28,6 +28,7 @@ function makeFunctionSignature(overrides: Partial<FunctionSignature> = {}): Func
 		},
 		location: { file: '/src/index.ts', line: 10, column: 5 },
 		exported: true,
+		codeHash: 'test-code-hash',
 		...overrides,
 	};
 }

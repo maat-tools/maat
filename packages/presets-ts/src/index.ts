@@ -54,20 +54,6 @@ export const bufferEncodingPattern: AlgorithmicPattern = {
 };
 
 /**
- * Date serialization / deserialization.
- * Detects `date.toISOString()` and `new Date(str)` pairs
- * where the format assumption is implicit.
- */
-export const dateFormatPattern: AlgorithmicPattern = {
-	id: 'date-format',
-	roles: ['formatter', 'parser'],
-	matchers: [
-		{ role: 'formatter', functionPattern: '\\.toISOString$' },
-		{ role: 'parser', functionPattern: '^Date$', literalArgIndex: 0, expressionKind: 'new' },
-	],
-};
-
-/**
  * All built-in TypeScript / JavaScript algorithmic patterns.
  * Import this array and spread it into your collector configuration.
  *
@@ -90,5 +76,4 @@ export const tsAlgorithmicPatterns: AlgorithmicPattern[] = [
 	fileEncodingPattern,
 	hashAlgorithmPattern,
 	bufferEncodingPattern,
-	dateFormatPattern,
 ];

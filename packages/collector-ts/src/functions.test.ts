@@ -105,10 +105,35 @@ describe('collectFunctionSignatures() — functions', () => {
 });
 
 describe('collectFunctionSignatures() — class methods', () => {
-	test('captures public class methods', () => {
+	test('marks public method on non-exported class as non-exported', () => {
 		const { sourceFile, file } = sourceFromCode(`
 			class UserService {
 				findById(id: number): User | undefined { return undefined; }
+			}
+		`);
+		const [fn] = collectFunctionSignatures(sourceFile, file);
+		expect(fn?.name).toBe('UserService.findById');
+		expect(fn?.exported).toBe(false);
+	});
+
+	test('marks public method on exported class as exported and protected or #private as non-exported', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			export class UserService {
+				public findById(id: number): string { return String(id); }
+				protected guard(): void {}
+				#secret(): void {}
+			}
+		`);
+		const fns = collectFunctionSignatures(sourceFile, file);
+		expect(fns.find((f) => f.name === 'UserService.findById')?.exported).toBe(true);
+		expect(fns.find((f) => f.name === 'UserService.guard')?.exported).toBe(false);
+		expect(fns.find((f) => f.name === 'UserService.#secret')?.exported).toBe(false);
+	});
+
+	test('marks public method on default-exported class as exported', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			export default class UserService {
+				findById(id: number): string { return String(id); }
 			}
 		`);
 		const [fn] = collectFunctionSignatures(sourceFile, file);
@@ -118,7 +143,7 @@ describe('collectFunctionSignatures() — class methods', () => {
 
 	test('captures private class methods as non-exported', () => {
 		const { sourceFile, file } = sourceFromCode(`
-			class UserService {
+			export class UserService {
 				private helper(): void {}
 			}
 		`);
@@ -145,5 +170,64 @@ describe('collectFunctionSignatures() — class methods', () => {
 		`);
 		const [fn] = collectFunctionSignatures(sourceFile, file);
 		expect(fn?.output.returnSites).toHaveLength(1);
+	});
+});
+
+describe('collectFunctionSignatures() — arrow functions, async Promise, nested returns, and codeHash', () => {
+	test('collects module-scope async arrow function, unwraps Promise union, and excludes nested callback returns', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			interface User { id: string; }
+			export const findUser = async (items: User[]): Promise<User | null> => {
+				const mapped = items.map((item) => {
+					return item.id;
+				});
+				if (mapped.length === 0) {
+					return null;
+				}
+				return items[0] ?? null;
+			};
+		`);
+		const [fn] = collectFunctionSignatures(sourceFile, file);
+		expect(fn?.name).toBe('findUser');
+		expect(fn?.exported).toBe(true);
+		expect(fn?.output.heterogeneous).toBe(true);
+		expect(fn?.output.returnSites.map((s) => s.value)).toEqual(['null', 'items[0] ?? null']);
+	});
+
+	test('collects module-scope function expression', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			const load = function (id: string): string {
+				return id;
+			};
+		`);
+		const [fn] = collectFunctionSignatures(sourceFile, file);
+		expect(fn?.name).toBe('load');
+		expect(fn?.exported).toBe(false);
+		expect(fn?.output.returnSites.map((s) => s.value)).toEqual(['id']);
+	});
+
+	test('keeps Promise<string> homogeneous', () => {
+		const { sourceFile, file } = sourceFromCode(`
+			export async function greet(): Promise<string> {
+				return 'hi';
+			}
+		`);
+		const [fn] = collectFunctionSignatures(sourceFile, file);
+		expect(fn?.output.heterogeneous).toBe(false);
+	});
+
+	test('keeps codeHash stable across formatting and line shifts, and changes on code token changes', () => {
+		const base = sourceFromCode('function findUser(id: string): string | null {\n\treturn null;\n}');
+		const [baseFn] = collectFunctionSignatures(base.sourceFile, base.file);
+
+		const reformatted = sourceFromCode('\n\nfunction   findUser(id: string): string | null {\n    return   null;\n}');
+		const [reformattedFn] = collectFunctionSignatures(reformatted.sourceFile, reformatted.file);
+
+		const changed = sourceFromCode('function findUser(id: string): string | undefined {\n\treturn undefined;\n}');
+		const [changedFn] = collectFunctionSignatures(changed.sourceFile, changed.file);
+
+		expect(baseFn?.codeHash).toMatch(/^[0-9a-f]{64}$/);
+		expect(reformattedFn?.codeHash).toBe(baseFn?.codeHash);
+		expect(changedFn?.codeHash).not.toBe(baseFn?.codeHash);
 	});
 });

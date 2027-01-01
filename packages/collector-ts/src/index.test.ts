@@ -436,7 +436,7 @@ describe('TSCollector.collect() — mixed type-only imports deduplication', () =
 
 	test('keeps both runtime and type-only DependsOn facts for a mixed import', () => {
 		const depFacts = mixedFacts.dependsOn.filter(
-			(dep) => dep.from.path.endsWith('src/index.ts') && dep.to.path.endsWith('src/dep'),
+			(dep) => dep.from.path.endsWith('src/index.ts') && dep.to.path.endsWith('src/dep.ts'),
 		);
 		expect(depFacts).toHaveLength(2);
 		expect(depFacts.map((dep) => dep.isTypeOnly).sort()).toEqual([false, true]);

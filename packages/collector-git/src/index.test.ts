@@ -590,8 +590,9 @@ describe('GitCollector.collect() — smart fact selection via requiredFactKeys',
 	}
 
 	test('returns empty arrays when neither git fact is required', async () => {
+		const repoDir = createRepoWithCommits([2, 1]);
 		const logger = makeTestLogger();
-		const collector = new GitCollector({ maxCommits: 5, rootDir: process.cwd(), logger });
+		const collector = new GitCollector({ maxCommits: 5, rootDir: repoDir, logger });
 		const facts = await collector.collect({ requiredFactKeys: requiredKeys() });
 
 		expect(facts.gitCommits).toHaveLength(0);
@@ -599,8 +600,9 @@ describe('GitCollector.collect() — smart fact selection via requiredFactKeys',
 	});
 
 	test('returns commits when gitCommits is required', async () => {
+		const repoDir = createRepoWithCommits([2, 1]);
 		const logger = makeTestLogger();
-		const collector = new GitCollector({ maxCommits: 5, rootDir: process.cwd(), logger });
+		const collector = new GitCollector({ maxCommits: 5, rootDir: repoDir, logger });
 		const facts = await collector.collect({ requiredFactKeys: requiredKeys(GIT_COMMITS_CAPABILITY) });
 
 		expect(facts.gitCommits.length).toBeGreaterThan(0);
@@ -608,8 +610,9 @@ describe('GitCollector.collect() — smart fact selection via requiredFactKeys',
 	});
 
 	test('returns file changes when gitFileChanges is required', async () => {
+		const repoDir = createRepoWithCommits([2, 1]);
 		const logger = makeTestLogger();
-		const collector = new GitCollector({ maxCommits: 5, rootDir: process.cwd(), logger });
+		const collector = new GitCollector({ maxCommits: 5, rootDir: repoDir, logger });
 		const facts = await collector.collect({ requiredFactKeys: requiredKeys(GIT_FILE_CHANGES_CAPABILITY) });
 
 		expect(facts.gitCommits).toHaveLength(0);
@@ -617,8 +620,9 @@ describe('GitCollector.collect() — smart fact selection via requiredFactKeys',
 	});
 
 	test('returns both facts when both are required', async () => {
+		const repoDir = createRepoWithCommits([2, 1]);
 		const logger = makeTestLogger();
-		const collector = new GitCollector({ maxCommits: 5, rootDir: process.cwd(), logger });
+		const collector = new GitCollector({ maxCommits: 5, rootDir: repoDir, logger });
 		const facts = await collector.collect({
 			requiredFactKeys: requiredKeys(GIT_COMMITS_CAPABILITY, GIT_FILE_CHANGES_CAPABILITY),
 		});
@@ -628,8 +632,9 @@ describe('GitCollector.collect() — smart fact selection via requiredFactKeys',
 	});
 
 	test('returns both facts when requiredFactKeys is omitted', async () => {
+		const repoDir = createRepoWithCommits([2, 1]);
 		const logger = makeTestLogger();
-		const collector = new GitCollector({ maxCommits: 5, rootDir: process.cwd(), logger });
+		const collector = new GitCollector({ maxCommits: 5, rootDir: repoDir, logger });
 		const facts = await collector.collect();
 
 		expect(facts.gitCommits.length).toBeGreaterThan(0);

@@ -1,20 +1,58 @@
+import { createHash } from 'node:crypto';
 import type { FunctionSignature, Parameter, ReturnSite } from '@maat-tools/vocabulary';
 import {
+	type ArrowFunction,
 	type FunctionDeclaration,
+	type FunctionExpression,
 	type MethodDeclaration,
+	Node,
 	type ReturnTypedNode,
 	type SourceFile,
 	SyntaxKind,
-	type TupleTypeNode,
+	type Type,
+	type TypeNode,
 } from 'ts-morph';
 import { makeLocation } from './utils';
 
 const GUARD_SNIPPET_MAX = 300;
 
-function collectReturnSites(func: FunctionDeclaration | MethodDeclaration, file: string): ReturnSite[] {
+type FunctionLikeNode = FunctionDeclaration | MethodDeclaration | ArrowFunction | FunctionExpression;
+
+const FUNCTION_BOUNDARY_KINDS = new Set<SyntaxKind>([
+	SyntaxKind.FunctionDeclaration,
+	SyntaxKind.FunctionExpression,
+	SyntaxKind.ArrowFunction,
+	SyntaxKind.MethodDeclaration,
+	SyntaxKind.GetAccessor,
+	SyntaxKind.SetAccessor,
+	SyntaxKind.Constructor,
+]);
+
+function computeCodeHash(node: Node): string {
+	return createHash('sha256').update(node.getText().replace(/\s+/g, ' ').trim()).digest('hex');
+}
+
+function isOwnedByFunction(node: Node, func: FunctionLikeNode): boolean {
+	let current = node.getParent();
+	while (current) {
+		if (current === func) {
+			return true;
+		}
+		if (FUNCTION_BOUNDARY_KINDS.has(current.getKind())) {
+			return false;
+		}
+		current = current.getParent();
+	}
+	return false;
+}
+
+function collectReturnSites(func: FunctionLikeNode, file: string): ReturnSite[] {
 	const sites: ReturnSite[] = [];
 
 	for (const returnStmt of func.getDescendantsOfKind(SyntaxKind.ReturnStatement)) {
+		if (!isOwnedByFunction(returnStmt, func)) {
+			continue;
+		}
 		const expr = returnStmt.getExpression();
 		const value = expr ? expr.getText() : 'void';
 
@@ -31,23 +69,50 @@ function collectReturnSites(func: FunctionDeclaration | MethodDeclaration, file:
 	return sites;
 }
 
+function unwrapPromiseTypeNode(typeNode: TypeNode | undefined): TypeNode | undefined {
+	let current = typeNode;
+	while (current && Node.isTypeReference(current) && current.getTypeName().getText() === 'Promise') {
+		const [inner] = current.getTypeArguments();
+		if (!inner) {
+			break;
+		}
+		current = inner;
+	}
+	return current;
+}
+
+function unwrapPromiseType(type: Type): Type {
+	let current = type;
+	while (current.getSymbol()?.getName() === 'Promise') {
+		const typeArgs = current.getTypeArguments();
+		const [inner] = typeArgs;
+		if (typeArgs.length !== 1 || !inner) {
+			break;
+		}
+		current = inner;
+	}
+	return current;
+}
+
 function getOutputHeterogeneous(node: ReturnTypedNode): boolean {
-	const returnTypeNode = node.getReturnTypeNode();
-	const returnType = node.getReturnType();
+	const returnTypeNode = unwrapPromiseTypeNode(node.getReturnTypeNode());
+	const returnType = unwrapPromiseType(node.getReturnType());
 	const returnTypeText = returnType.getText();
 	const outputTypeSet = new Set<string>();
 
-	if (returnTypeNode?.getKind() === SyntaxKind.TupleType) {
-		for (const el of (returnTypeNode as TupleTypeNode).getElements()) {
+	if (Node.isTupleTypeNode(returnTypeNode)) {
+		for (const el of returnTypeNode.getElements()) {
 			outputTypeSet.add(el.getText());
 		}
-	} else if (returnType.isUnion()) {
+	} else if (returnType.isUnion() && !returnType.isBoolean()) {
 		if (returnTypeText.includes('|')) {
-			for (const t of returnTypeText.split('|').map((t) => t.trim())) {
+			for (const t of returnTypeText.split('|').map((part) => part.trim())) {
 				outputTypeSet.add(t);
 			}
 		} else {
-			outputTypeSet.add(returnTypeText);
+			for (const member of returnType.getUnionTypes()) {
+				outputTypeSet.add(member.getText());
+			}
 		}
 	} else {
 		outputTypeSet.add(returnTypeText);
@@ -56,7 +121,7 @@ function getOutputHeterogeneous(node: ReturnTypedNode): boolean {
 	return outputTypeSet.size > 1;
 }
 
-function collectParameters(node: FunctionDeclaration | MethodDeclaration): {
+function collectParameters(node: FunctionLikeNode): {
 	parameters: Parameter[];
 	heterogeneous: boolean;
 } {
@@ -83,50 +148,89 @@ function collectParameters(node: FunctionDeclaration | MethodDeclaration): {
 	return { parameters, heterogeneous: typeSet.size > 1 };
 }
 
+function buildSignature({
+	func,
+	file,
+	name,
+	locationNode,
+	exported,
+}: {
+	func: FunctionLikeNode;
+	file: string;
+	name: string;
+	locationNode: Node;
+	exported: boolean;
+}): FunctionSignature {
+	const { parameters, heterogeneous: inputHeterogeneous } = collectParameters(func);
+	return {
+		file,
+		name,
+		input: {
+			parameters,
+			heterogeneous: inputHeterogeneous,
+		},
+		output: {
+			returnType: func.getReturnType().getText(),
+			returnSites: collectReturnSites(func, file),
+			heterogeneous: getOutputHeterogeneous(func),
+		},
+		location: makeLocation(file, locationNode),
+		exported,
+		codeHash: computeCodeHash(func),
+	};
+}
+
 export function collectFunctionSignatures(sourceFile: SourceFile, file: string): FunctionSignature[] {
 	const signatures: FunctionSignature[] = [];
 
 	for (const func of sourceFile.getFunctions()) {
-		const { parameters, heterogeneous: inputHeterogeneous } = collectParameters(func);
+		signatures.push(
+			buildSignature({
+				func,
+				file,
+				name: func.getName() ?? 'anonymous',
+				locationNode: func,
+				exported: func.isExported(),
+			}),
+		);
+	}
 
-		signatures.push({
-			file,
-			name: func.getName() ?? 'anonymous',
-			input: {
-				heterogeneous: inputHeterogeneous,
-				parameters,
-			},
-			output: {
-				returnType: func.getReturnType().getText(),
-				returnSites: collectReturnSites(func, file),
-				heterogeneous: getOutputHeterogeneous(func),
-			},
-			location: makeLocation(file, func),
-			exported: func.isExported(),
-		});
+	for (const statement of sourceFile.getVariableStatements()) {
+		const exported = statement.isExported();
+		for (const decl of statement.getDeclarations()) {
+			const initializer = decl.getInitializer();
+			if (!initializer || (!Node.isArrowFunction(initializer) && !Node.isFunctionExpression(initializer))) {
+				continue;
+			}
+			signatures.push(
+				buildSignature({
+					func: initializer,
+					file,
+					name: decl.getName(),
+					locationNode: decl,
+					exported,
+				}),
+			);
+		}
 	}
 
 	for (const classDecl of sourceFile.getClasses()) {
+		const classIsExported = classDecl.isExported() || classDecl.isDefaultExport();
 		for (const method of classDecl.getMethods()) {
-			const { parameters, heterogeneous: inputHeterogeneous } = collectParameters(method);
 			const modifiers = method.getModifiers().map((m) => m.getText());
-			const isMethodExported = !modifiers.includes('private');
+			const isPrivateName = Node.isPrivateIdentifier(method.getNameNode());
+			const isMethodExported =
+				classIsExported && !modifiers.includes('private') && !modifiers.includes('protected') && !isPrivateName;
 
-			signatures.push({
-				file,
-				name: `${classDecl.getName()}.${method.getName()}`,
-				input: {
-					parameters,
-					heterogeneous: inputHeterogeneous,
-				},
-				output: {
-					returnType: method.getReturnType().getText(),
-					returnSites: collectReturnSites(method, file),
-					heterogeneous: getOutputHeterogeneous(method),
-				},
-				location: makeLocation(file, method),
-				exported: isMethodExported,
-			});
+			signatures.push(
+				buildSignature({
+					func: method,
+					file,
+					name: `${classDecl.getName()}.${method.getName()}`,
+					locationNode: method,
+					exported: isMethodExported,
+				}),
+			);
 		}
 	}
 

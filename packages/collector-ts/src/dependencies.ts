@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { resolveProjectRoot } from '@maat-tools/utils';
 import type { DependsOn } from '@maat-tools/vocabulary';
 import { type Node, type SourceFile, type StandardizedFilePath, SyntaxKind } from 'ts-morph';
 import { makeLocation } from './utils';
@@ -13,17 +12,33 @@ export function toProjectRelativePath(projectRoot: string, filePath: string): st
 	return relative(projectRoot, filePath).replace(/\\/g, '/');
 }
 
-function resolvePackageInformation(filePath: string): PackageInfo | null {
+function cacheVisited(projectRoot: string, visited: string[], value: PackageInfo | null): void {
+	for (const dir of visited) {
+		packageInformationCache.set(`${projectRoot}\0${dir}`, value);
+	}
+}
+
+function readPackageName(pkgPath: string): string | null | 'invalid' {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(pkgPath, 'utf-8'));
+		if (typeof parsed === 'object' && parsed !== null && 'name' in parsed && typeof parsed.name === 'string') {
+			return parsed.name;
+		}
+		return null;
+	} catch {
+		return 'invalid';
+	}
+}
+
+function resolvePackageInformation(filePath: string, projectRoot: string): PackageInfo | null {
 	let dir = dirname(filePath);
 	const visited: string[] = [];
 
 	while (true) {
-		if (packageInformationCache.has(dir)) {
-			const cached = packageInformationCache.get(dir) ?? null;
-			for (const d of visited) {
-				packageInformationCache.set(d, cached);
-			}
-
+		const cacheKey = `${projectRoot}\0${dir}`;
+		if (packageInformationCache.has(cacheKey)) {
+			const cached = packageInformationCache.get(cacheKey) ?? null;
+			cacheVisited(projectRoot, visited, cached);
 			return cached;
 		}
 
@@ -31,19 +46,15 @@ function resolvePackageInformation(filePath: string): PackageInfo | null {
 
 		const pkgPath = resolve(dir, 'package.json');
 		if (existsSync(pkgPath)) {
-			try {
-				const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
-				const name = typeof pkg.name === 'string' ? pkg.name : null;
-				const rootPath = toProjectRelativePath(resolveProjectRoot(), dir);
-				for (const d of visited) {
-					packageInformationCache.set(d, { name, rootPath });
-				}
-				return { name, rootPath };
-			} catch {
-				for (const d of visited) {
-					packageInformationCache.set(d, null);
-				}
+			const name = readPackageName(pkgPath);
+			if (name === 'invalid') {
+				cacheVisited(projectRoot, visited, null);
 				return null;
+			}
+			if (name !== null) {
+				const info = { name, rootPath: toProjectRelativePath(projectRoot, dir) };
+				cacheVisited(projectRoot, visited, info);
+				return info;
 			}
 		}
 
@@ -54,6 +65,7 @@ function resolvePackageInformation(filePath: string): PackageInfo | null {
 		dir = parent;
 	}
 
+	cacheVisited(projectRoot, visited, null);
 	return null;
 }
 
@@ -61,41 +73,77 @@ function internalImport(specifier: string): boolean {
 	return specifier.startsWith('.') || specifier.startsWith('..');
 }
 
+function resolveModuleTarget({
+	resolvedSourceFile,
+	value,
+	absoluteFile,
+	projectRoot,
+}: {
+	resolvedSourceFile: SourceFile | undefined;
+	value: string;
+	absoluteFile: StandardizedFilePath;
+	projectRoot: string;
+}): { isExternal: boolean; path: string } {
+	if (resolvedSourceFile) {
+		if (resolvedSourceFile.isInNodeModules() || resolvedSourceFile.isFromExternalLibrary()) {
+			return { isExternal: true, path: value };
+		}
+		return { isExternal: false, path: toProjectRelativePath(projectRoot, resolvedSourceFile.getFilePath()) };
+	}
+
+	const isExternal = !internalImport(value);
+	return {
+		isExternal,
+		path: isExternal ? value : toProjectRelativePath(projectRoot, resolve(dirname(absoluteFile), value)),
+	};
+}
+
 function buildDependsOn({
 	file,
-	absoluteFile,
+	projectRoot,
 	node,
 	value,
-	isExternal,
+	absoluteFile,
+	resolvedSourceFile,
 	isTypeOnly,
 	packageInfo,
 }: {
 	file: string;
+	projectRoot: string;
 	absoluteFile: StandardizedFilePath;
 	node: Node;
 	value: string;
-	isExternal: boolean;
+	resolvedSourceFile?: SourceFile;
 	isTypeOnly: boolean;
 	packageInfo: PackageInfo | null;
 }): DependsOn {
+	const target = resolveModuleTarget({ resolvedSourceFile, value, absoluteFile, projectRoot });
 	return {
 		from: {
-			path: toProjectRelativePath(resolveProjectRoot(), absoluteFile),
+			path: toProjectRelativePath(projectRoot, absoluteFile),
 			location: makeLocation(file, node),
 			...(packageInfo ? { package: { name: packageInfo.name, rootPath: packageInfo.rootPath } } : {}),
 		},
 		to: {
-			path: isExternal ? value : toProjectRelativePath(resolveProjectRoot(), resolve(dirname(absoluteFile), value)),
-			isExternal,
-			...(isExternal ? { package: { name: value } } : {}),
+			path: target.path,
+			isExternal: target.isExternal,
+			...(target.isExternal ? { package: { name: value } } : {}),
 		},
 		isTypeOnly,
 	};
 }
 
-export function collectDependsOn(sourceFile: SourceFile, file: string): DependsOn[] {
+export function collectDependsOn({
+	sourceFile,
+	file,
+	projectRoot,
+}: {
+	sourceFile: SourceFile;
+	file: string;
+	projectRoot: string;
+}): DependsOn[] {
 	const absoluteFile = sourceFile.getFilePath();
-	const packageInfo = resolvePackageInformation(absoluteFile);
+	const packageInfo = resolvePackageInformation(absoluteFile, projectRoot);
 
 	const requireCalls = sourceFile
 		.getDescendantsOfKind(SyntaxKind.CallExpression)
@@ -108,14 +156,12 @@ export function collectDependsOn(sourceFile: SourceFile, file: string): DependsO
 				return undefined;
 			}
 
-			const isExternal = !internalImport(value);
-
 			return buildDependsOn({
 				file,
+				projectRoot,
 				absoluteFile,
 				node: arg,
 				value,
-				isExternal,
 				isTypeOnly: false,
 				packageInfo,
 			});
@@ -131,13 +177,12 @@ export function collectDependsOn(sourceFile: SourceFile, file: string): DependsO
 				return undefined;
 			}
 			const value = arg.getText().slice(1, -1);
-			const isExternal = !internalImport(value);
 			return buildDependsOn({
 				file,
+				projectRoot,
 				absoluteFile,
 				node: arg,
 				value,
-				isExternal,
 				isTypeOnly: false,
 				packageInfo,
 			});
@@ -146,17 +191,18 @@ export function collectDependsOn(sourceFile: SourceFile, file: string): DependsO
 
 	const importCalls = sourceFile.getImportDeclarations().flatMap((decl) => {
 		const value = decl.getModuleSpecifierValue();
-		const isExternal = !internalImport(value);
+		const resolvedSourceFile = decl.getModuleSpecifierSourceFile();
 		const node = decl.getModuleSpecifier();
 
 		if (decl.isTypeOnly()) {
 			return [
 				buildDependsOn({
 					file,
+					projectRoot,
 					absoluteFile,
 					node,
 					value,
-					isExternal,
+					resolvedSourceFile,
 					isTypeOnly: true,
 					packageInfo,
 				}),
@@ -182,15 +228,65 @@ export function collectDependsOn(sourceFile: SourceFile, file: string): DependsO
 		return isTypeOnlyFlags.map((isTypeOnly) =>
 			buildDependsOn({
 				file,
+				projectRoot,
 				absoluteFile,
 				node,
 				value,
-				isExternal,
+				resolvedSourceFile,
 				isTypeOnly,
 				packageInfo,
 			}),
 		);
 	});
 
-	return [...requireCalls, ...dynamicImportCalls, ...importCalls];
+	const exportCalls = sourceFile.getExportDeclarations().flatMap((decl) => {
+		const moduleSpecifier = decl.getModuleSpecifier();
+		const value = decl.getModuleSpecifierValue();
+		if (!moduleSpecifier || !value) {
+			return [];
+		}
+		const resolvedSourceFile = decl.getModuleSpecifierSourceFile();
+
+		if (decl.isTypeOnly()) {
+			return [
+				buildDependsOn({
+					file,
+					projectRoot,
+					absoluteFile,
+					node: moduleSpecifier,
+					value,
+					resolvedSourceFile,
+					isTypeOnly: true,
+					packageInfo,
+				}),
+			];
+		}
+
+		const namedExports = decl.getNamedExports();
+		const hasTypeOnlyExport = namedExports.some((named) => named.isTypeOnly());
+		const hasRuntimeExport = namedExports.length === 0 || namedExports.some((named) => !named.isTypeOnly());
+
+		const isTypeOnlyFlags: boolean[] = [];
+		if (hasRuntimeExport) {
+			isTypeOnlyFlags.push(false);
+		}
+		if (hasTypeOnlyExport) {
+			isTypeOnlyFlags.push(true);
+		}
+
+		return isTypeOnlyFlags.map((isTypeOnly) =>
+			buildDependsOn({
+				file,
+				projectRoot,
+				absoluteFile,
+				node: moduleSpecifier,
+				value,
+				resolvedSourceFile,
+				isTypeOnly,
+				packageInfo,
+			}),
+		);
+	});
+
+	return [...requireCalls, ...dynamicImportCalls, ...importCalls, ...exportCalls];
 }

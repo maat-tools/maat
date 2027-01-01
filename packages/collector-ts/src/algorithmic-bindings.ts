@@ -1,39 +1,45 @@
 import type { AlgorithmicBinding, AlgorithmicPattern } from '@maat-tools/vocabulary';
-import {
-	type CallExpression,
-	type ClassDeclaration,
-	type FunctionDeclaration,
-	type MethodDeclaration,
-	type NewExpression,
-	type Node,
-	type SourceFile,
-	SyntaxKind,
-	type TemplateExpression,
-	type VariableDeclaration,
-} from 'ts-morph';
+import { Node, type SourceFile, SyntaxKind, type TemplateExpression } from 'ts-morph';
+import { makeLocation } from './utils';
+
+type CompiledTemplateMatcher = {
+	patternId: string;
+	role: string;
+	patternRolesCount: number;
+};
+
+type CompiledCallMatcher = {
+	patternId: string;
+	role: string;
+	patternRolesCount: number;
+	functionRegex: RegExp;
+	literalArgIndex: number;
+};
+
+type CompiledMatchers = {
+	template: CompiledTemplateMatcher[];
+	call: CompiledCallMatcher[];
+	new: CompiledCallMatcher[];
+};
 
 function getContainingFunctionName(node: Node): string | null {
 	let current: Node | undefined = node.getParent();
 	while (current) {
-		const kind = current.getKind();
-		if (kind === SyntaxKind.FunctionDeclaration) {
-			return (current as FunctionDeclaration).getName() ?? 'anonymous';
+		if (Node.isFunctionDeclaration(current)) {
+			return current.getName() ?? 'anonymous';
 		}
-		if (kind === SyntaxKind.MethodDeclaration) {
-			const method = current as MethodDeclaration;
-			const classDecl = method.getParent();
-			if (classDecl?.getKind() === SyntaxKind.ClassDeclaration) {
-				return `${(classDecl as ClassDeclaration).getName()}.${method.getName()}`;
+		if (Node.isMethodDeclaration(current)) {
+			const classDecl = current.getParent();
+			if (Node.isClassDeclaration(classDecl)) {
+				return `${classDecl.getName()}.${current.getName()}`;
 			}
-
-			return method.getName();
+			return current.getName();
 		}
-		if (kind === SyntaxKind.ArrowFunction) {
+		if (Node.isArrowFunction(current)) {
 			const parent = current.getParent();
-			if (parent?.getKind() === SyntaxKind.VariableDeclaration) {
-				return (parent as VariableDeclaration).getName();
+			if (Node.isVariableDeclaration(parent)) {
+				return parent.getName();
 			}
-
 			return 'arrow';
 		}
 		current = current.getParent();
@@ -57,11 +63,7 @@ function buildBinding(params: {
 		bindingKey: params.bindingKey,
 		functionName: params.functionName,
 		file: params.file,
-		location: {
-			file: params.file,
-			line: params.node.getStartLineNumber(),
-			column: params.node.getStartLinePos(),
-		},
+		location: makeLocation(params.file, params.node),
 		containingFunction: params.containingFunction,
 		patternRolesCount: params.patternRolesCount,
 	};
@@ -95,96 +97,65 @@ function extractTemplateSegments(templateNode: TemplateExpression): string[] {
 	return segments;
 }
 
-function collectTemplateBindings(
-	sourceFile: SourceFile,
-	file: string,
-	patternId: string,
-	role: string,
-	patternRolesCount: number,
-): AlgorithmicBinding[] {
-	const bindings: AlgorithmicBinding[] = [];
-
-	for (const node of sourceFile.getDescendants()) {
-		if (node.getKind() !== SyntaxKind.TemplateExpression) {
-			continue;
-		}
-		const templateNode = node as TemplateExpression;
-		for (const segment of extractTemplateSegments(templateNode)) {
-			bindings.push(
-				buildBinding({
-					patternId,
-					role,
-					bindingKey: segment,
-					functionName: 'template-literal',
-					file,
-					node,
-					containingFunction: getContainingFunctionName(templateNode),
-					patternRolesCount,
-				}),
-			);
-		}
+function compileRegex({
+	patternId,
+	role,
+	functionPattern,
+}: {
+	patternId: string;
+	role: string;
+	functionPattern: string;
+}): RegExp {
+	try {
+		return new RegExp(functionPattern);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		throw new Error(
+			`Invalid regex for algorithmic pattern "${patternId}" role "${role}": "${functionPattern}" (${message})`,
+		);
 	}
-
-	return bindings;
 }
 
-function collectCallBindings(
-	sourceFile: SourceFile,
-	file: string,
-	patternId: string,
-	role: string,
-	functionRegex: RegExp,
-	literalArgIndex: number | undefined,
-	expressionKind: 'call' | 'new',
-	patternRolesCount: number,
-): AlgorithmicBinding[] {
-	const bindings: AlgorithmicBinding[] = [];
-	const targetKind = expressionKind === 'new' ? SyntaxKind.NewExpression : SyntaxKind.CallExpression;
+function compileMatchers(patterns: AlgorithmicPattern[]): CompiledMatchers {
+	const compiled: CompiledMatchers = {
+		template: [],
+		call: [],
+		new: [],
+	};
 
-	for (const node of sourceFile.getDescendants()) {
-		if (node.getKind() !== targetKind) {
-			continue;
-		}
-		const exprNode = node as CallExpression | NewExpression;
-		const calledName = exprNode.getExpression().getText();
-		if (!functionRegex.test(calledName)) {
-			continue;
-		}
-
-		if (literalArgIndex !== undefined) {
-			const arg = exprNode.getArguments()[literalArgIndex];
-			if (!arg || arg.getKind() !== SyntaxKind.StringLiteral) {
+	for (const pattern of patterns) {
+		const patternRolesCount = pattern.roles.length;
+		for (const matcher of pattern.matchers) {
+			const expressionKind = matcher.expressionKind ?? 'call';
+			if (expressionKind === 'template') {
+				compiled.template.push({
+					patternId: pattern.id,
+					role: matcher.role,
+					patternRolesCount,
+				});
 				continue;
 			}
-			bindings.push(
-				buildBinding({
-					patternId,
-					role,
-					bindingKey: arg.getText().slice(1, -1),
-					functionName: calledName,
-					file,
-					node,
-					containingFunction: getContainingFunctionName(exprNode),
-					patternRolesCount,
+			if (matcher.literalArgIndex === undefined) {
+				throw new Error(
+					`Algorithmic pattern "${pattern.id}" role "${matcher.role}" must specify literalArgIndex or expressionKind: 'template'`,
+				);
+			}
+			const entry: CompiledCallMatcher = {
+				patternId: pattern.id,
+				role: matcher.role,
+				patternRolesCount,
+				functionRegex: compileRegex({
+					patternId: pattern.id,
+					role: matcher.role,
+					functionPattern: matcher.functionPattern,
 				}),
-			);
-		} else {
-			bindings.push(
-				buildBinding({
-					patternId,
-					role,
-					bindingKey: '',
-					functionName: calledName,
-					file,
-					node,
-					containingFunction: getContainingFunctionName(exprNode),
-					patternRolesCount,
-				}),
-			);
+				literalArgIndex: matcher.literalArgIndex,
+			};
+			compiled[expressionKind].push(entry);
 		}
 	}
 
-	return bindings;
+	return compiled;
 }
 
 export function collectAlgorithmicBindings(
@@ -196,28 +167,68 @@ export function collectAlgorithmicBindings(
 		return [];
 	}
 
+	const compiled = compileMatchers(patterns);
 	const bindings: AlgorithmicBinding[] = [];
 
-	for (const pattern of patterns) {
-		const patternRolesCount = pattern.roles.length;
-		for (const matcher of pattern.matchers) {
-			const expressionKind = matcher.expressionKind ?? 'call';
-			if (expressionKind === 'template') {
-				bindings.push(...collectTemplateBindings(sourceFile, file, pattern.id, matcher.role, patternRolesCount));
-			} else {
-				bindings.push(
-					...collectCallBindings(
-						sourceFile,
-						file,
-						pattern.id,
-						matcher.role,
-						new RegExp(matcher.functionPattern),
-						matcher.literalArgIndex,
-						expressionKind,
-						patternRolesCount,
-					),
-				);
+	for (const node of sourceFile.getDescendants()) {
+		if (Node.isTemplateExpression(node) && compiled.template.length > 0) {
+			const segments = extractTemplateSegments(node);
+			if (segments.length === 0) {
+				continue;
 			}
+			const containingFunction = getContainingFunctionName(node);
+			for (const matcher of compiled.template) {
+				for (const segment of segments) {
+					bindings.push(
+						buildBinding({
+							patternId: matcher.patternId,
+							role: matcher.role,
+							bindingKey: segment,
+							functionName: 'template-literal',
+							file,
+							node,
+							containingFunction,
+							patternRolesCount: matcher.patternRolesCount,
+						}),
+					);
+				}
+			}
+			continue;
+		}
+
+		const isCall = Node.isCallExpression(node);
+		const isNew = Node.isNewExpression(node);
+		if (!isCall && !isNew) {
+			continue;
+		}
+		const matchers = isNew ? compiled.new : compiled.call;
+		if (matchers.length === 0) {
+			continue;
+		}
+
+		const calledName = node.getExpression().getText();
+		const args = node.getArguments();
+		const containingFunction = getContainingFunctionName(node);
+		for (const matcher of matchers) {
+			if (!matcher.functionRegex.test(calledName)) {
+				continue;
+			}
+			const arg = args[matcher.literalArgIndex];
+			if (!arg || arg.getKind() !== SyntaxKind.StringLiteral) {
+				continue;
+			}
+			bindings.push(
+				buildBinding({
+					patternId: matcher.patternId,
+					role: matcher.role,
+					bindingKey: arg.getText().slice(1, -1),
+					functionName: calledName,
+					file,
+					node,
+					containingFunction,
+					patternRolesCount: matcher.patternRolesCount,
+				}),
+			);
 		}
 	}
 

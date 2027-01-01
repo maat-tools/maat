@@ -21,6 +21,7 @@ function makeSignature(overrides: { name: string; heterogeneous: boolean; return
 		},
 		location: { file: 'src/service.ts', line: 1, column: 1 },
 		exported: true,
+		codeHash: 'test-code-hash',
 	};
 }
 

@@ -358,10 +358,10 @@ describe('collectASTFacts() — cache reuse & invalidation', () => {
 		const { tsConfigPath } = makeProject({ 'a.ts': FILE_WITH_CONSTANTS });
 
 		const patternsA: AlgorithmicPattern[] = [
-			{ id: 'a', roles: ['r'], matchers: [{ role: 'r', functionPattern: 'foo' }] },
+			{ id: 'a', roles: ['r'], matchers: [{ role: 'r', functionPattern: 'foo', literalArgIndex: 0 }] },
 		];
 		const patternsB: AlgorithmicPattern[] = [
-			{ id: 'b', roles: ['r'], matchers: [{ role: 'r', functionPattern: 'bar' }] },
+			{ id: 'b', roles: ['r'], matchers: [{ role: 'r', functionPattern: 'bar', literalArgIndex: 0 }] },
 		];
 
 		await run(tsConfigPath, {
@@ -457,5 +457,37 @@ describe('collectASTFacts() — per-tsconfig cache isolation', () => {
 
 		// B adds its own namespace rather than reusing/overwriting A's.
 		expect(afterB).toBeGreaterThan(afterA);
+	});
+});
+
+describe('collectASTFacts() — path alias resolution with skipAddingFilesFromTsConfig', () => {
+	test('resolves tsconfig paths aliases to internal project-relative paths on disk', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'maat-collect-alias-'));
+		tmpDirs.push(dir);
+		mkdirSync(join(dir, 'src', 'infra'), { recursive: true });
+		writeFileSync(join(dir, 'src', 'infra', 'db.ts'), 'export const db = 1;\n');
+		writeFileSync(join(dir, 'src', 'index.ts'), "import { db } from '@/infra/db';\nexport const app = db;\n");
+		const tsConfigPath = join(dir, 'tsconfig.json');
+		writeFileSync(
+			tsConfigPath,
+			JSON.stringify({
+				compilerOptions: {
+					target: 'ESNext',
+					module: 'ESNext',
+					moduleResolution: 'bundler',
+					baseUrl: '.',
+					paths: { '@/*': ['src/*'] },
+				},
+				include: ['src/**/*.ts'],
+			}),
+		);
+
+		const { dependsOn } = await run(tsConfigPath, {
+			projectRoot: dir,
+			requiredFactKeys: requiredKeys(DEPENDS_ON_CAPABILITY),
+		});
+		const aliasDep = dependsOn.find((d) => d.from.path === 'src/index.ts');
+		expect(aliasDep?.to.isExternal).toBe(false);
+		expect(aliasDep?.to.path).toBe('src/infra/db.ts');
 	});
 });

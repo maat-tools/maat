@@ -29,10 +29,10 @@ export default defineConfig({
 		rule('@maat-tools/connascence-rules/cop-struct'),
 
 		layer('@maat-tools/contracts').is(Pure).build(),
-		layer('@maat-tools/vocabulary').allows('@maat-tools/contracts').build(),
-		layer('@maat-tools/kernel').allows('@maat-tools/contracts', 'node:crypto').build(),
+		layer('@maat-tools/vocabulary').allows('packages/contracts/**').build(),
+		layer('@maat-tools/kernel').allows('packages/contracts/**', 'node:crypto').build(),
 
-		layer('@maat-tools/core').allows('@maat-tools/contracts', '@maat-tools/utils').build(),
+		layer('@maat-tools/core').allows('packages/contracts/**', 'packages/utils/**').build(),
 	],
 	ledger: ['@maat-tools/file-ledger', { path: './.maat/maat-ledger.ndjson' }],
 });

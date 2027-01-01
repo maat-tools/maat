@@ -9,6 +9,7 @@ function makeSignature(overrides: Partial<FunctionSignature> = {}): FunctionSign
 		name: 'getRole',
 		location: { file: '/src/auth.ts', line: 5, column: 1 },
 		exported: true,
+		codeHash: 'test-code-hash',
 		input: { parameters: [], heterogeneous: false },
 		output: {
 			returnType: 'string',

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Ledger } from '@maat-tools/core';
 import { FilePathLedgerStorage } from '@maat-tools/file-ledger';
+import { createTestLogger } from '../doubles/logger';
 
 export class LedgerHarness {
 	public dir!: string;
@@ -19,7 +20,7 @@ export class LedgerHarness {
 		this.dir = join(this.baseDir, `.maat-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		await mkdir(this.dir, { recursive: true });
 		this.path = join(this.dir, 'ledger.ndjson');
-		this.storage = new FilePathLedgerStorage({ path: this.path, rootDir: this.dir });
+		this.storage = new FilePathLedgerStorage({ path: this.path, rootDir: this.dir, logger: createTestLogger() });
 		this.ledger = new Ledger(this.storage);
 		await this.ledger.initialize();
 	}

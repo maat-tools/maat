@@ -19,7 +19,7 @@ export type FilePathLedgerConfig = {
 export type FilePathLedgerOptions = {
 	path: string;
 	rootDir: string;
-	logger?: Logger;
+	logger: Logger;
 	maxSizeBytes?: number;
 };
 
@@ -62,7 +62,7 @@ function resolveValidatedLedgerPath(rawPath: string, rootDir: string): { resolve
 
 export class FilePathLedgerStorage implements LedgerStorage {
 	private readonly resolvedPath: string;
-	private readonly logger?: Logger;
+	private readonly logger: Logger;
 	private readonly maxSizeBytes: number;
 
 	public constructor(options: FilePathLedgerOptions) {
@@ -141,7 +141,7 @@ export class FilePathLedgerStorage implements LedgerStorage {
 
 	private warnIfOversized(size: number): void {
 		if (size > this.maxSizeBytes) {
-			this.logger?.warn(
+			this.logger.warn(
 				`FilePathLedgerStorage: ledger file "${this.resolvedPath}" exceeds max size (${size} bytes > ${this.maxSizeBytes} bytes)`,
 			);
 		}

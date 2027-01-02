@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import type { TokenUsage } from '@maat-tools/contracts';
 import { LLMInteractor } from '.';
 import { BaseLLMModel } from './base';
 import { BatchLLMRequest } from './batch';
-import type { JsonArraySchema, LLMConfig, LLMInput, LLMModel, LLMOutput, ModelCapabilities } from './types';
+import type { JsonArraySchema, LLMInput, LLMModel, LLMOutput, ModelCapabilities } from './types';
 
 const SCORE_SCHEMA: JsonArraySchema = {
 	type: 'array',
@@ -34,7 +35,10 @@ class FakeModel extends BaseLLMModel implements LLMModel {
 		this.calls.push(input);
 		const keys = [...(input.context ?? '').matchAll(/--- Item \d+ \(key: ([^)]+)\) ---/g)].map((m) => m[1] as string);
 		const results = keys.map((k, i) => ({ _key: k, score: i }));
-		return { response: JSON.stringify(results), usedTokens: keys.length, cost: keys.length };
+		return {
+			response: JSON.stringify(results),
+			usage: { inputTokens: keys.length * 10, outputTokens: keys.length * 5, estimated: false },
+		};
 	}
 }
 
@@ -43,14 +47,14 @@ class TestInteractor extends LLMInteractor {
 
 	public constructor(model: LLMModel, id: string) {
 		super({
-			provider: 'vertex',
+			provider: 'google',
 			model: 'gemini-3-5-flash',
-			extra: { project: 't', location: 'us-central1' },
-		} as LLMConfig);
+			apiKey: 'test-key',
+			maxInputTokens: 10_000,
+			maxOutputTokens: 10_000,
+		});
 		this.id = id;
 		this.modelInstance = model;
-		// The interactor builds its BatchLLMRequest in the super() constructor around the real
-		// model; rebind it to the fake so batching/execution stay offline.
 		(this as unknown as { batchRequest: BatchLLMRequest }).batchRequest = new BatchLLMRequest(model);
 	}
 
@@ -58,7 +62,7 @@ class TestInteractor extends LLMInteractor {
 		return `id:${item.id}|${item.payload}`;
 	}
 
-	public run(items: FakeItem[], options?: { useCache?: boolean }) {
+	public run(items: FakeItem[], options?: { useCache?: boolean; onTokenUsage?: (usage: TokenUsage) => void }) {
 		return this.batchedInteract<FakeItem, FakeResult>({
 			items,
 			instructions: 'Rate.',
@@ -87,12 +91,12 @@ afterEach(() => {
 });
 
 describe('LLMInteractor.batchedInteract', () => {
-	test('returns an empty result (and zero usage) for empty input', async () => {
+	test('returns an empty result without invoking onTokenUsage for empty input', async () => {
+		const usages: TokenUsage[] = [];
 		const interactor = new TestInteractor(new FakeModel(BIG_CAPS), nextId());
-		const { items, usedTokens, cost } = await interactor.run([]);
+		const { items } = await interactor.run([], { onTokenUsage: (usage) => usages.push(usage) });
 		expect(items).toEqual([]);
-		expect(usedTokens).toBe(0);
-		expect(cost).toBe(0);
+		expect(usages).toEqual([]);
 	});
 
 	test('returns a result for a single (index-0) cache-missed item', async () => {
@@ -136,7 +140,7 @@ describe('LLMInteractor.batchedInteract', () => {
 		expect(items.map((r) => r.item.id)).toEqual([0, 1, 0]);
 	});
 
-	test('serves a second run entirely from cache and reports zero fresh usage', async () => {
+	test('serves a second run entirely from cache and does not invoke onTokenUsage', async () => {
 		const id = nextId();
 		const input = [
 			{ id: 0, payload: 'a' },
@@ -144,22 +148,22 @@ describe('LLMInteractor.batchedInteract', () => {
 			{ id: 2, payload: 'c' },
 		];
 
+		const usages1: TokenUsage[] = [];
 		const model1 = new FakeModel(BIG_CAPS);
-		const fresh = await new TestInteractor(model1, id).run(input);
+		const fresh = await new TestInteractor(model1, id).run(input, { onTokenUsage: (usage) => usages1.push(usage) });
 		expect(model1.calls.length).toBe(1);
 		expect(fresh.items).toHaveLength(3);
-		expect(fresh.usedTokens).toBe(3);
-		expect(fresh.cost).toBe(3);
+		expect(usages1).toEqual([{ inputTokens: 30, outputTokens: 15, estimated: false }]);
 
+		const usages2: TokenUsage[] = [];
 		const model2 = new FakeModel(BIG_CAPS);
-		const cached = await new TestInteractor(model2, id).run(input);
-		expect(model2.calls.length).toBe(0); // all hits -> no LLM call
+		const cached = await new TestInteractor(model2, id).run(input, { onTokenUsage: (usage) => usages2.push(usage) });
+		expect(model2.calls.length).toBe(0);
 		expect(cached.items).toHaveLength(3);
-		expect(cached.usedTokens).toBe(0);
-		expect(cached.cost).toBe(0);
+		expect(usages2).toEqual([]);
 	});
 
-	test('useCache: false bypasses cache and calls the LLM again', async () => {
+	test('useCache: false bypasses cache and invokes onTokenUsage per API call', async () => {
 		const id = nextId();
 		const input = [
 			{ id: 0, payload: 'a' },
@@ -170,12 +174,15 @@ describe('LLMInteractor.batchedInteract', () => {
 		await new TestInteractor(model1, id).run(input);
 		expect(model1.calls.length).toBe(1);
 
+		const usages: TokenUsage[] = [];
 		const model2 = new FakeModel(BIG_CAPS);
-		const noCache = await new TestInteractor(model2, id).run(input, { useCache: false });
-		expect(model2.calls.length).toBe(1); // cache was bypassed
+		const noCache = await new TestInteractor(model2, id).run(input, {
+			useCache: false,
+			onTokenUsage: (usage) => usages.push(usage),
+		});
+		expect(model2.calls.length).toBe(1);
 		expect(noCache.items).toHaveLength(2);
-		expect(noCache.usedTokens).toBe(2);
-		expect(noCache.cost).toBe(2);
+		expect(usages).toEqual([{ inputTokens: 20, outputTokens: 10, estimated: false }]);
 	});
 
 	test('useCache: false preserves item order', async () => {

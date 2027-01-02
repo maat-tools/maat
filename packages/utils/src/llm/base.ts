@@ -105,26 +105,6 @@ export abstract class BaseLLMModel {
 		return { ...schema };
 	}
 
-	protected calculateInputCost(prompt: string): number {
-		const promptTokens = this.calculatePromptSize(prompt);
-
-		if (this.modelCapabilities.cost?.inputTokenCost === undefined) {
-			return 0;
-		}
-
-		return promptTokens * (this.modelCapabilities.cost?.inputTokenCost ?? 0);
-	}
-
-	protected calculateOutputCost(response: string): number {
-		const outputTokens = this.calculatePromptSize(response);
-
-		if (this.modelCapabilities.cost?.outputTokenCost === undefined) {
-			return 0;
-		}
-
-		return outputTokens * (this.modelCapabilities.cost?.outputTokenCost ?? 0);
-	}
-
 	private estimateSchemaTokens(schema: JsonSchema): number {
 		switch (schema.type) {
 			case 'boolean':

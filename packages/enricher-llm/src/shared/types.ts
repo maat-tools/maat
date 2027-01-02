@@ -1,3 +1,3 @@
-import type { KnownLLMConfig } from '@maat-tools/utils';
+import type { LLMConfig } from '@maat-tools/utils';
 
-export type EnricherLLMInput = KnownLLMConfig;
+export type EnricherLLMInput = LLMConfig;

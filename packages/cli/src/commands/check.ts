@@ -62,22 +62,22 @@ export class Check extends MaatCommandBase implements MaatCommand {
 		}
 
 		const spinner = options.silent ? null : createSpinner();
-		const totalLLMUsage = { usedTokens: 0, hasUsedLLM: false };
+		const totalLLMUsage = { inputTokens: 0, outputTokens: 0, estimated: false, hasUsedLLM: false };
 		const { findings: findingsFromTheCurrentRun, warnings: warningsFromTheCurrentRun } = await this.kernel
 			.run({
 				useCache: !options.noCache,
+				onTokenUsage: (usage) => {
+					totalLLMUsage.hasUsedLLM = true;
+					totalLLMUsage.inputTokens += usage.inputTokens;
+					totalLLMUsage.outputTokens += usage.outputTokens;
+					totalLLMUsage.estimated = totalLLMUsage.estimated || usage.estimated;
+				},
 				onProgress: (event: KernelProgressEvent) => {
 					if (event.type === 'collector:start') {
 						spinner?.update(`Collecting ${event.collectorId} (${event.index + 1}/${event.total})`);
 					}
 					if (event.type === 'enricher:start') {
 						spinner?.update(`Enriching ${event.enricherId} (${event.index + 1}/${event.total})`);
-					}
-					if (event.type === 'enricher:done') {
-						if (event.enriched.usedTokens) {
-							totalLLMUsage.hasUsedLLM = true;
-							totalLLMUsage.usedTokens += event.enriched.usedTokens;
-						}
 					}
 				},
 			})
@@ -226,10 +226,24 @@ export class Check extends MaatCommandBase implements MaatCommand {
 		};
 	}
 
-	private printLLMSummaryIfNecessary({ usedTokens, hasUsedLLM }: { usedTokens: number; hasUsedLLM: boolean }): void {
-		if (hasUsedLLM) {
-			this.presenter.info(`\nLLM usage: ${usedTokens === 0 ? '0' : usedTokens.toLocaleString()} tokens\n`);
+	private printLLMSummaryIfNecessary({
+		inputTokens,
+		outputTokens,
+		estimated,
+		hasUsedLLM,
+	}: {
+		inputTokens: number;
+		outputTokens: number;
+		estimated: boolean;
+		hasUsedLLM: boolean;
+	}): void {
+		if (!hasUsedLLM) {
+			return;
 		}
+		const suffix = estimated ? ' (estimated)' : '';
+		const formattedInput = inputTokens.toLocaleString('en-US');
+		const formattedOutput = outputTokens.toLocaleString('en-US');
+		this.presenter.info(`\nLLM usage: ${formattedInput} input / ${formattedOutput} output tokens${suffix}\n`);
 	}
 
 	private async syncLedgerEvents(

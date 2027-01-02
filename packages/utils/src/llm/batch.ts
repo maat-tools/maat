@@ -1,4 +1,4 @@
-import type { JsonArraySchema, LLMModel } from './types';
+import type { JsonArraySchema, LLMModel, TokenUsage } from './types';
 
 export class BatchLLMRequest {
 	public constructor(private modelInstance: LLMModel) {}
@@ -38,12 +38,14 @@ export class BatchLLMRequest {
 		instructions,
 		orderingHashes,
 		responseSchema,
+		onTokenUsage,
 	}: {
 		batch: (TItem & { serialized: string; identifier: string })[];
 		orderingHashes: string[];
 		instructions: string;
 		responseSchema: JsonArraySchema;
-	}): Promise<{ result: { item: TItem; result: TResult }[]; cost?: number; usedTokens?: number }> {
+		onTokenUsage?: (usage: TokenUsage) => void;
+	}): Promise<{ result: { item: TItem; result: TResult }[]; usage: TokenUsage }> {
 		if (batch.length !== orderingHashes.length) {
 			throw new Error('Batch and keys must have the same length');
 		}
@@ -60,12 +62,14 @@ export class BatchLLMRequest {
 			.map((item, i) => `--- Item ${i + 1} (key: ${orderingHashes[i]}) ---\n${item.serialized}`)
 			.join('\n\n');
 
-		const { response, cost, usedTokens } = await this.modelInstance.call({
+		const { response, usage } = await this.modelInstance.call({
 			prompt: keyInstructions,
 			context,
 			responseFormat: 'json',
 			responseSchema: wrappedSchema,
 		});
+
+		onTokenUsage?.(usage);
 
 		let results = [];
 
@@ -97,8 +101,7 @@ export class BatchLLMRequest {
 
 				return { item, result: result as unknown as TResult };
 			}),
-			cost,
-			usedTokens,
+			usage,
 		};
 	}
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Enricher, Rule } from '@maat-tools/contracts';
+import type { Classifier, Enricher, Rule, TokenUsage } from '@maat-tools/contracts';
 import { makeCollector, makeEnricher, makeRule } from '@maat-tools/testing';
 import { Kernel } from './index';
 
@@ -59,33 +59,49 @@ describe('Kernel.run progress events', () => {
 		expect(dones).toHaveLength(1);
 		expect((starts[0] as { enricherId: string }).enricherId).toBe('test-enricher');
 		expect((dones[0] as { enricherId: string }).enricherId).toBe('test-enricher');
-		expect((dones[0] as { enriched: { usedTokens?: number } }).enriched).toEqual({
-			usedTokens: undefined,
+		expect(dones[0]).toEqual({
+			type: 'enricher:done',
+			enricherId: 'test-enricher',
+			index: 0,
+			total: 1,
 		});
 	});
 
-	test('enricher:done reports usedTokens', async () => {
-		const events: unknown[] = [];
-		const enricher: Enricher<'testFacts', 'enrichedFacts'> = {
+	test('forwards onTokenUsage to active classifiers and enrichers', async () => {
+		const reported: TokenUsage[] = [];
+		const classifier: Classifier<'testFacts', 'otherFacts'> = {
+			id: 'token-classifier',
+			needFacts: ['testFacts'] as const,
+			provideFacts: ['otherFacts'] as const,
+			classify: async (_facts, options) => {
+				options?.onTokenUsage?.({ inputTokens: 300, outputTokens: 50, estimated: false });
+				return { facts: { otherFacts: [] } };
+			},
+		};
+		const enricher: Enricher<'testFacts', 'enrichedFacts', 'otherFacts'> = {
 			id: 'token-enricher',
 			needFacts: ['testFacts'] as const,
+			optionalNeedFacts: ['otherFacts'] as const,
 			provideFacts: ['enrichedFacts'] as const,
-			enrich: async () => ({ facts: { enrichedFacts: [] }, usedTokens: 42 }),
+			enrich: async (_facts, options) => {
+				options?.onTokenUsage?.({ inputTokens: 900, outputTokens: 200, estimated: true });
+				return { facts: { enrichedFacts: [] } };
+			},
 		};
 
 		await new Kernel()
 			.registerCollector(makeCollector(['x']))
+			.registerClassifier(classifier)
 			.registerEnricher(enricher)
 			.registerRule(makeRuleConsumingEnriched())
 			.run({
-				onProgress: (event) => events.push(event),
+				onTokenUsage: (usage) => reported.push(usage),
 			});
 
-		const done = events.find((e) => (e as { type: string }).type === 'enricher:done');
-		expect(done).toBeDefined();
-		expect((done as { enriched: { usedTokens?: number } }).enriched).toEqual({
-			usedTokens: 42,
-		});
+		expect(reported).toEqual([
+			{ inputTokens: 300, outputTokens: 50, estimated: false },
+			{ inputTokens: 900, outputTokens: 200, estimated: true },
+		]);
 	});
 
 	test('unconsumed enricher emits no progress events', async () => {
@@ -109,13 +125,13 @@ describe('Kernel.run progress events', () => {
 		expect(events.some((e) => (e as { type: string }).type === 'enricher:done')).toBe(false);
 	});
 
-	test('empty-needFacts active enricher emits done with returned tokens', async () => {
+	test('empty-needFacts active enricher emits done without enriched payload', async () => {
 		const events: unknown[] = [];
 		const enricher: Enricher<never, 'enrichedFacts'> = {
 			id: 'standalone-enricher',
 			needFacts: [] as const,
 			provideFacts: ['enrichedFacts'] as const,
-			enrich: async () => ({ facts: { enrichedFacts: [] }, usedTokens: 7 }),
+			enrich: async () => ({ facts: { enrichedFacts: [] } }),
 		};
 
 		await new Kernel()
@@ -127,9 +143,11 @@ describe('Kernel.run progress events', () => {
 			});
 
 		const done = events.find((e) => (e as { type: string }).type === 'enricher:done');
-		expect(done).toBeDefined();
-		expect((done as { enriched: { usedTokens?: number } }).enriched).toEqual({
-			usedTokens: 7,
+		expect(done).toEqual({
+			type: 'enricher:done',
+			enricherId: 'standalone-enricher',
+			index: 0,
+			total: 1,
 		});
 	});
 });

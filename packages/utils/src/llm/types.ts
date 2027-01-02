@@ -22,17 +22,24 @@ type LLMConfigBase = {
 
 export type AnthropicLLMConfig = LLMConfigBase & {
 	provider: typeof LLMProvider.Anthropic;
-	model: 'claude-sonnet-4-6' | 'claude-opus-4-6' | 'claude-haiku-4-5' | (string & {});
+	model: 'claude-fable-5-2' | 'claude-opus-5-6' | 'claude-sonnet-5-6' | 'claude-haiku-5-5' | (string & {});
 };
 
 export type OpenAILLMConfig = LLMConfigBase & {
 	provider: typeof LLMProvider.OpenAI;
-	model: 'gpt-5-4' | 'gpt-5-5' | (string & {});
+	model: 'gpt-6.3-astra' | 'gpt-6.2-sol' | 'gpt-6.1-terra' | 'gpt-6-luna' | (string & {});
 };
 
 export type GoogleLLMConfig = LLMConfigBase & {
 	provider: typeof LLMProvider.Google;
-	model: 'gemini-3-5-flash' | 'gemini-3-1-pro-preview' | (string & {});
+	model:
+		| 'gemini-4-carbon'
+		| 'gemini-4-neon'
+		| 'gemini-4-hydrogen'
+		| 'gemini-helium'
+		| 'gemini-3.8-flash'
+		| 'gemini-3.5-flash-lite'
+		| (string & {});
 };
 
 export type OpenAICompatibleLLMConfig = LLMConfigBase & {

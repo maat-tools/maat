@@ -1,5 +1,6 @@
 import type { FactRegistry } from '../registry';
 import type { PluginContext } from './ledger';
+import type { TokenUsage } from './token-usage';
 
 export const ENRICHER_FACTORY_BRAND = Symbol.for('maat.EnricherFactory');
 
@@ -12,6 +13,7 @@ export type EnricherFactory<
 
 export type EnricherOptions = {
 	useCache?: boolean;
+	onTokenUsage?: (usage: TokenUsage) => void;
 };
 export interface Enricher<
 	TNeeds extends keyof FactRegistry = keyof FactRegistry,
@@ -25,7 +27,7 @@ export interface Enricher<
 	enrich(
 		facts?: { [K in TNeeds]: FactRegistry[K] } & { [K in TOptionalNeeds]?: FactRegistry[K] },
 		options?: EnricherOptions,
-	): Promise<{ facts: { [K in TProduces]: FactRegistry[K] }; usedTokens?: number }>;
+	): Promise<{ facts: { [K in TProduces]: FactRegistry[K] } }>;
 }
 
 export type AnyEnricher = {
@@ -33,10 +35,7 @@ export type AnyEnricher = {
 	readonly needFacts: readonly (keyof FactRegistry)[];
 	readonly optionalNeedFacts?: readonly (keyof FactRegistry)[];
 	readonly provideFacts: readonly (keyof FactRegistry)[];
-	enrich(
-		facts?: Partial<FactRegistry>,
-		options?: EnricherOptions,
-	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
+	enrich(facts?: Partial<FactRegistry>, options?: EnricherOptions): Promise<{ facts: Partial<FactRegistry> }>;
 };
 
 export type BrandedEnricherFactory<

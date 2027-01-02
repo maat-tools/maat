@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { LLMInteractor } from './llm';
 import { BaseLLMModel } from './llm/base';
 import { BatchLLMRequest } from './llm/batch';
-import type { JsonArraySchema, LLMConfig, LLMInput, LLMModel, LLMOutput, ModelCapabilities } from './llm/types';
+import type { JsonArraySchema, LLMInput, LLMModel, LLMOutput, ModelCapabilities } from './llm/types';
 
 const SCORE_SCHEMA: JsonArraySchema = {
 	type: 'array',
@@ -34,7 +34,10 @@ class FakeModel extends BaseLLMModel implements LLMModel {
 		this.calls.push(input);
 		const keys = [...(input.context ?? '').matchAll(/--- Item \d+ \(key: ([^)]+)\) ---/g)].map((m) => m[1] as string);
 		const results = keys.map((k, i) => ({ _key: k, score: i }));
-		return { response: JSON.stringify(results), usedTokens: keys.length, cost: keys.length };
+		return {
+			response: JSON.stringify(results),
+			usage: { inputTokens: keys.length * 10, outputTokens: keys.length * 5, estimated: false },
+		};
 	}
 }
 
@@ -43,10 +46,12 @@ class TestInteractor extends LLMInteractor {
 
 	public constructor(model: LLMModel, id: string) {
 		super({
-			provider: 'vertex',
+			provider: 'google',
 			model: 'gemini-3-5-flash',
-			extra: { project: 't', location: 'us-central1' },
-		} as LLMConfig);
+			apiKey: 'test-key',
+			maxInputTokens: 10_000,
+			maxOutputTokens: 10_000,
+		});
 		this.id = id;
 		this.modelInstance = model;
 		(this as unknown as { batchRequest: BatchLLMRequest }).batchRequest = new BatchLLMRequest(model);
@@ -184,11 +189,9 @@ describe('LLMInteractor cache location', () => {
 	test('does not create a cache directory for empty input', async () => {
 		const id = nextId();
 		const interactor = new TestInteractor(new FakeModel(BIG_CAPS), id);
-		const { items, usedTokens, cost } = await interactor.run([]);
+		const { items } = await interactor.run([]);
 
 		expect(items).toEqual([]);
-		expect(usedTokens).toBe(0);
-		expect(cost).toBe(0);
 		expect(existsSync(join(projectRoot, '.maat', 'cache', 'enrichers', id))).toBe(false);
 		expect(existsSync(join(workDir, '.maat'))).toBe(false);
 	});

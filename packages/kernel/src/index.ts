@@ -1,4 +1,12 @@
-import type { AnyClassifier, AnyEnricher, Collector, FactRegistry, Finding, Rule } from '@maat-tools/contracts';
+import type {
+	AnyClassifier,
+	AnyEnricher,
+	Collector,
+	FactRegistry,
+	Finding,
+	Rule,
+	TokenUsage,
+} from '@maat-tools/contracts';
 import { generateFingerprint } from './fingerprint';
 
 export { generateFingerprint };
@@ -19,8 +27,8 @@ type StoredClassifier = {
 	readonly provideFacts: readonly (keyof FactRegistry)[];
 	classify(
 		facts?: Partial<FactRegistry>,
-		options?: { useCache?: boolean },
-	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
+		options?: { useCache?: boolean; onTokenUsage?: (usage: TokenUsage) => void },
+	): Promise<{ facts: Partial<FactRegistry> }>;
 };
 
 type StoredEnricher = {
@@ -30,8 +38,8 @@ type StoredEnricher = {
 	readonly provideFacts: readonly (keyof FactRegistry)[];
 	enrich(
 		facts?: Partial<FactRegistry>,
-		options?: { useCache?: boolean },
-	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
+		options?: { useCache?: boolean; onTokenUsage?: (usage: TokenUsage) => void },
+	): Promise<{ facts: Partial<FactRegistry> }>;
 };
 
 type ExecutionPlan = {
@@ -50,13 +58,7 @@ export type KernelProgressEvent =
 	| { type: 'collector:start'; collectorId: string; index: number; total: number }
 	| { type: 'collector:done'; collectorId: string; index: number; total: number }
 	| { type: 'enricher:start'; enricherId: string; index: number; total: number }
-	| {
-			type: 'enricher:done';
-			enricherId: string;
-			index: number;
-			total: number;
-			enriched: { usedTokens?: number };
-	  };
+	| { type: 'enricher:done'; enricherId: string; index: number; total: number };
 
 export class Kernel {
 	private collectors: StoredCollector[] = [];
@@ -157,11 +159,13 @@ export class Kernel {
 		readCache?: boolean;
 		writeCache?: boolean;
 		onProgress?: (event: KernelProgressEvent) => void;
+		onTokenUsage?: (usage: TokenUsage) => void;
 	}): Promise<KernelResult> {
 		let facts: Partial<FactRegistry> = {};
 		let classifierFacts: Partial<FactRegistry> = {};
 		const factsRequiringVerification = new Map<string, (keyof FactRegistry)[]>();
 		const onProgress = options?.onProgress;
+		const onTokenUsage = options?.onTokenUsage;
 		const readCache = options?.readCache ?? options?.useCache ?? true;
 		const writeCache = options?.writeCache ?? options?.useCache ?? true;
 
@@ -192,14 +196,17 @@ export class Kernel {
 		const classifierResults = await Promise.all(
 			plan.activeClassifiers.map(async (classifier) => {
 				if (classifier.needFacts.length === 0) {
-					const classified = await classifier.classify(undefined, { useCache: options?.useCache ?? true });
+					const classified = await classifier.classify(undefined, {
+						useCache: options?.useCache ?? true,
+						onTokenUsage,
+					});
 					factsRequiringVerification.set(classifier.id, [...classifier.provideFacts]);
 					return classified;
 				}
 
 				const classified = await classifier.classify(
 					Object.fromEntries(classifier.needFacts.map((key) => [key, facts[key]])),
-					{ useCache: options?.useCache ?? true },
+					{ useCache: options?.useCache ?? true, onTokenUsage },
 				);
 				factsRequiringVerification.set(classifier.id, [...classifier.provideFacts]);
 				return classified;
@@ -215,7 +222,10 @@ export class Kernel {
 				onProgress?.({ type: 'enricher:start', enricherId: enricher.id, index: i, total: plan.activeEnrichers.length });
 
 				const enricherInput = this.buildEnricherInput(enricher, facts, classifierFacts);
-				const enriched = await enricher.enrich(enricherInput, { useCache: options?.useCache ?? true });
+				const enriched = await enricher.enrich(enricherInput, {
+					useCache: options?.useCache ?? true,
+					onTokenUsage,
+				});
 				factsRequiringVerification.set(enricher.id, [...enricher.provideFacts]);
 
 				onProgress?.({
@@ -223,7 +233,6 @@ export class Kernel {
 					enricherId: enricher.id,
 					index: i,
 					total: plan.activeEnrichers.length,
-					enriched: { usedTokens: enriched.usedTokens },
 				});
 
 				return { enriched, enricher };

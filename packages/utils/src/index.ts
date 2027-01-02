@@ -19,14 +19,14 @@ export {
 export { isGlob, isMatch } from './file-system/glob';
 export { generateId } from './id-generator';
 export { LLMInteractor } from './llm';
-export {
-	GeminiAIModel,
-	type KnownLLMConfig,
-	type LLMConfig,
-	type LLMModel,
-	type LLMProvider,
-	type ProviderModelRegistry,
-	type VertexLLMExtra,
+export type {
+	AnthropicLLMConfig,
+	GoogleLLMConfig,
+	LLMConfig,
+	LLMModel,
+	LLMProvider,
+	OpenAICompatibleLLMConfig,
+	OpenAILLMConfig,
 } from './llm/types';
 export { StdoutPresenter } from './presenter/stdout';
 export { ThreadRunner, wrapFunctionForThread } from './threads/thread-runner';

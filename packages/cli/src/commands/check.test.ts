@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { type Enricher, FindingStatus, type RuleOutput } from '@maat-tools/contracts';
+import { type Classifier, type Enricher, FindingStatus, type RuleOutput, type TokenUsage } from '@maat-tools/contracts';
 import type { Ledger, MaatConfig } from '@maat-tools/core';
 import { generateFingerprint, Kernel } from '@maat-tools/kernel';
 import {
@@ -52,15 +52,57 @@ const NON_STRICT_CONFIG: MaatConfig = {
 	rules: [],
 };
 
-function makeVerificationKernel(findings: RuleOutput[]): Kernel {
+function makeVerificationKernel(
+	findings: RuleOutput[],
+	usages: TokenUsage[] = [{ inputTokens: 1000, outputTokens: 200, estimated: false }],
+): Kernel {
 	const kernel = new Kernel();
 	kernel.registerCollector(makeCollector(['x']));
 	const enricher: Enricher<'testFacts', 'enrichedFacts'> = {
 		id: 'verify-enricher',
 		needFacts: ['testFacts'] as const,
 		provideFacts: ['enrichedFacts'] as const,
-		enrich: async () => ({ facts: { enrichedFacts: ['e'] }, usedTokens: 120 }),
+		enrich: async (_facts, options) => {
+			for (const usage of usages) {
+				options?.onTokenUsage?.(usage);
+			}
+			return { facts: { enrichedFacts: ['e'] } };
+		},
 	};
+	kernel.registerEnricher(enricher);
+	kernel.registerRule({
+		instanceId: 'verify-rule',
+		id: 'verify-rule',
+		needFacts: ['enrichedFacts'] as const,
+		evaluate: () => ({ findings }),
+		describeArtifact: (artifact) => ({ value: String(artifact.data) }),
+	});
+	return kernel;
+}
+
+function makeMixedUsageKernel(findings: RuleOutput[]): Kernel {
+	const kernel = new Kernel();
+	kernel.registerCollector(makeCollector(['x']));
+	const classifier: Classifier<'testFacts', 'otherFacts'> = {
+		id: 'usage-classifier',
+		needFacts: ['testFacts'] as const,
+		provideFacts: ['otherFacts'] as const,
+		classify: async (_facts, options) => {
+			options?.onTokenUsage?.({ inputTokens: 700, outputTokens: 100, estimated: false });
+			return { facts: { otherFacts: ['c'] } };
+		},
+	};
+	const enricher: Enricher<'testFacts', 'enrichedFacts', 'otherFacts'> = {
+		id: 'usage-enricher',
+		needFacts: ['testFacts'] as const,
+		optionalNeedFacts: ['otherFacts'] as const,
+		provideFacts: ['enrichedFacts'] as const,
+		enrich: async (_facts, options) => {
+			options?.onTokenUsage?.({ inputTokens: 500, outputTokens: 150, estimated: true });
+			return { facts: { enrichedFacts: ['e'] } };
+		},
+	};
+	kernel.registerClassifier(classifier);
 	kernel.registerEnricher(enricher);
 	kernel.registerRule({
 		instanceId: 'verify-rule',
@@ -144,16 +186,37 @@ describe('Check command without ledger', () => {
 		expect(consoleCapture.stdout.trim()).toBe('');
 	});
 
-	test('shows [Verify] and warns when candidate findings exist without a ledger', async () => {
+	test('shows [Verify], real token summary, and warns when candidate findings exist without a ledger', async () => {
 		await runCheck({
 			config: STRICT_CONFIG,
-			kernel: makeVerificationKernel([VERIFY_FINDING]),
+			kernel: makeVerificationKernel([VERIFY_FINDING], [{ inputTokens: 1200, outputTokens: 250, estimated: false }]),
 		});
 
 		exitCapture.assertNotExited();
 		expect(consoleCapture.plainText()).toContain('[Verify]');
-		expect(consoleCapture.plainText()).toContain('LLM usage: 120 tokens');
+		expect(consoleCapture.plainText()).toContain('LLM usage: 1,200 input / 250 output tokens');
+		expect(consoleCapture.plainText()).not.toContain('(estimated)');
 		expect(consoleCapture.stderr).toContain('no ledger is configured');
+	});
+
+	test('aggregates token usage across classifier and enricher and flags estimated when any call is estimated', async () => {
+		await runCheck({
+			config: STRICT_CONFIG,
+			kernel: makeMixedUsageKernel([VERIFY_FINDING]),
+		});
+
+		exitCapture.assertNotExited();
+		expect(consoleCapture.plainText()).toContain('LLM usage: 1,200 input / 250 output tokens (estimated)');
+	});
+
+	test('omits LLM usage summary when no onTokenUsage call occurs', async () => {
+		await runCheck({
+			config: STRICT_CONFIG,
+			kernel: makeVerificationKernel([VERIFY_FINDING], []),
+		});
+
+		exitCapture.assertNotExited();
+		expect(consoleCapture.plainText()).not.toContain('LLM usage:');
 	});
 
 	test('omits LLM usage summary when --silent is passed', async () => {

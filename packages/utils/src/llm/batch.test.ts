@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { TokenUsage } from '@maat-tools/contracts';
 import { BaseLLMModel } from './base';
 import { BatchLLMRequest } from './batch';
 import type { JsonArraySchema, LLMInput, LLMModel, LLMOutput, ModelCapabilities } from './types';
@@ -32,7 +33,10 @@ class FakeModel extends BaseLLMModel implements LLMModel {
 	public async call(input: LLMInput): Promise<LLMOutput> {
 		this.lastInput = input;
 		const keys = [...(input.context ?? '').matchAll(/--- Item \d+ \(key: ([^)]+)\) ---/g)].map((m) => m[1] as string);
-		return { response: JSON.stringify(this.responder(keys)), usedTokens: keys.length, cost: keys.length };
+		return {
+			response: JSON.stringify(this.responder(keys)),
+			usage: { inputTokens: keys.length * 10, outputTokens: keys.length * 5, estimated: false },
+		};
 	}
 }
 
@@ -138,13 +142,15 @@ describe('BatchLLMRequest.executeBatch', () => {
 		{ serialized: 'BBB', identifier: 'k2' },
 	];
 
-	test('maps each result back to its item by _key, strips _key, and reports cost/tokens', async () => {
+	test('maps each result back to its item by _key, strips _key, and reports usage', async () => {
 		const model = new FakeModel(BIG_CAPS);
+		const usages: TokenUsage[] = [];
 		const out = await new BatchLLMRequest(model).executeBatch({
 			batch,
 			orderingHashes: ['k1', 'k2'],
 			instructions: 'do it',
 			responseSchema: SCORE_SCHEMA,
+			onTokenUsage: (usage) => usages.push(usage),
 		});
 
 		expect(out.result).toHaveLength(2);
@@ -152,8 +158,8 @@ describe('BatchLLMRequest.executeBatch', () => {
 		expect(out.result[1]?.item).toBe(batch[1]);
 		expect(out.result[0]?.result).toEqual({ score: 0 });
 		expect(out.result[1]?.result).toEqual({ score: 1 });
-		expect(out.usedTokens).toBe(2);
-		expect(out.cost).toBe(2);
+		expect(out.usage).toEqual({ inputTokens: 20, outputTokens: 10, estimated: false });
+		expect(usages).toEqual([{ inputTokens: 20, outputTokens: 10, estimated: false }]);
 	});
 
 	test('builds a keyed context and wraps the schema with a _key property', async () => {

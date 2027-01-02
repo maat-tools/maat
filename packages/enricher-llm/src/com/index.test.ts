@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { GeminiAIModel } from '@maat-tools/utils';
+import type { EnricherOptions } from '@maat-tools/contracts';
 import type { FunctionSignature } from '@maat-tools/vocabulary';
 import { CoMEnricherLLM } from './index';
 
@@ -28,15 +28,15 @@ function makeSignature(overrides: { name: string; heterogeneous: boolean; return
 function createEnricher() {
 	return new CoMEnricherLLM({
 		provider: 'google',
-		model: GeminiAIModel.Gemini_3_5_Flash,
-		extra: { apiKey: 'test-key' },
+		model: 'gemini-3-5-flash',
+		apiKey: 'test-key',
+		maxInputTokens: 10_000,
+		maxOutputTokens: 10_000,
 	});
 }
 
-type BatchedInteractFn = (args: { items: FunctionSignature[] }) => Promise<{
+type BatchedInteractFn = (args: { items: FunctionSignature[]; options?: EnricherOptions }) => Promise<{
 	items: { item: FunctionSignature; result: { isCoM: boolean; reason: string } }[];
-	usedTokens: number;
-	cost: number;
 }>;
 
 describe('CoMEnricherLLM', () => {
@@ -63,26 +63,31 @@ describe('CoMEnricherLLM', () => {
 		const homogeneousDup = makeSignature({ name: 'same', heterogeneous: false, returnValues: ['null', 'null'] });
 
 		let forwardedItems: FunctionSignature[] = [];
+		let forwardedOptions: EnricherOptions | undefined;
+		const onTokenUsage = () => {};
 		const spy = spyOn(
 			enricher as unknown as { batchedInteract: BatchedInteractFn },
 			'batchedInteract',
-		).mockImplementation(async ({ items }) => {
+		).mockImplementation(async ({ items, options }) => {
 			forwardedItems = items;
+			forwardedOptions = options;
 			return {
 				items: [
 					{ item: duplicateA, result: { isCoM: true, reason: 'null encodes both missing and error' } },
 					{ item: duplicateB, result: { isCoM: false, reason: 'single meaning' } },
 				],
-				usedTokens: 42,
-				cost: 0,
 			};
 		});
 
-		const result = await enricher.enrich({
-			functionSignatures: [duplicateA, uniqueHet, homogeneousDup, duplicateB],
-		});
+		const result = await enricher.enrich(
+			{
+				functionSignatures: [duplicateA, uniqueHet, homogeneousDup, duplicateB],
+			},
+			{ onTokenUsage },
+		);
 
 		expect(spy).toHaveBeenCalledTimes(1);
+		expect(forwardedOptions?.onTokenUsage).toBe(onTokenUsage);
 		expect(forwardedItems.map((sig) => sig.name)).toEqual(['findFirst', 'findSecond']);
 		expect(result).toEqual({
 			facts: {
@@ -93,7 +98,6 @@ describe('CoMEnricherLLM', () => {
 					},
 				],
 			},
-			usedTokens: 42,
 		});
 	});
 });

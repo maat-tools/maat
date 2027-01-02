@@ -1,5 +1,6 @@
 import type { FactRegistry } from '../registry';
 import type { PluginContext } from './ledger';
+import type { TokenUsage } from './token-usage';
 
 export const CLASSIFIER_FACTORY_BRAND = Symbol.for('maat.ClassifierFactory');
 
@@ -11,6 +12,7 @@ export type ClassifierFactory<
 
 export type ClassifierOptions = {
 	useCache?: boolean;
+	onTokenUsage?: (usage: TokenUsage) => void;
 };
 
 export interface Classifier<
@@ -23,17 +25,14 @@ export interface Classifier<
 	classify(
 		facts?: { [K in TNeeds]: FactRegistry[K] },
 		options?: ClassifierOptions,
-	): Promise<{ facts: { [K in TProduces]: FactRegistry[K] }; usedTokens?: number }>;
+	): Promise<{ facts: { [K in TProduces]: FactRegistry[K] } }>;
 }
 
 export type AnyClassifier = {
 	readonly id: string;
 	readonly needFacts: readonly (keyof FactRegistry)[];
 	readonly provideFacts: readonly (keyof FactRegistry)[];
-	classify(
-		facts?: Partial<FactRegistry>,
-		options?: ClassifierOptions,
-	): Promise<{ facts: Partial<FactRegistry>; usedTokens?: number }>;
+	classify(facts?: Partial<FactRegistry>, options?: ClassifierOptions): Promise<{ facts: Partial<FactRegistry> }>;
 };
 
 export type BrandedClassifierFactory<

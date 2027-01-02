@@ -1,5 +1,5 @@
 import { defineEnricher, type Enricher, type EnricherOptions } from '@maat-tools/contracts';
-import { type KnownLLMConfig, type LLMConfig, LLMInteractor } from '@maat-tools/utils';
+import { type LLMConfig, LLMInteractor } from '@maat-tools/utils';
 import { FUNCTION_SIGNATURES_CAPABILITY, type FunctionSignature } from '@maat-tools/vocabulary';
 
 export type CoMCandidate = {
@@ -52,7 +52,7 @@ declare module '@maat-tools/contracts' {
 		comCandidates: CoMCandidate[];
 	}
 	interface EnricherRegistry {
-		'@maat-tools/enricher-llm/com': KnownLLMConfig;
+		'@maat-tools/enricher-llm/com': LLMConfig;
 	}
 }
 
@@ -64,8 +64,8 @@ export class CoMEnricherLLM
 	public needFacts = [FUNCTION_SIGNATURES_CAPABILITY] as const;
 	public provideFacts = [COM_ENRICHER_FACT_KEY] as const;
 
-	public constructor(config: KnownLLMConfig) {
-		super(config as LLMConfig);
+	public constructor(config: LLMConfig) {
+		super(config);
 	}
 
 	public async enrich(
@@ -75,7 +75,7 @@ export class CoMEnricherLLM
 			functionSignatures: FunctionSignature[];
 		},
 		options?: EnricherOptions,
-	): Promise<{ facts: { comCandidates: CoMCandidate[] }; usedTokens?: number }> {
+	): Promise<{ facts: { comCandidates: CoMCandidate[] } }> {
 		const heterogeneousCandidates = functionSignatures.filter((sig) => sig.output.heterogeneous);
 		if (heterogeneousCandidates.length === 0) {
 			return { facts: { comCandidates: [] } };
@@ -85,7 +85,7 @@ export class CoMEnricherLLM
 			(sig) => new Set(sig.output.returnSites.map((site) => site.value)).size !== sig.output.returnSites.length,
 		);
 
-		const { items, usedTokens } = await this.batchedInteract<FunctionSignature, CoMAssessment>({
+		const { items } = await this.batchedInteract<FunctionSignature, CoMAssessment>({
 			items: duplicateReturnValueCandidates,
 			instructions: COM_INSTRUCTIONS,
 			responseSchema: COM_BATCH_RESPONSE_SCHEMA,
@@ -99,7 +99,7 @@ export class CoMEnricherLLM
 				reason: result.reason,
 			}));
 
-		return { facts: { comCandidates }, usedTokens };
+		return { facts: { comCandidates } };
 	}
 
 	protected serializeItem(sig: FunctionSignature): string {
@@ -120,4 +120,4 @@ export class CoMEnricherLLM
 	}
 }
 
-export default defineEnricher((config: KnownLLMConfig) => new CoMEnricherLLM(config));
+export default defineEnricher((config: LLMConfig) => new CoMEnricherLLM(config));

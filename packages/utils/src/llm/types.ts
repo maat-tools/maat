@@ -16,6 +16,8 @@ type LLMConfigBase = {
 	maxOutputTokens: number;
 	timeoutMs?: number;
 	apiKey?: string;
+	maxRetries?: number;
+	maxConcurrency?: number;
 };
 
 export type AnthropicLLMConfig = LLMConfigBase & {
@@ -78,5 +80,5 @@ export interface LLMModel {
 	computeBatchBudget(
 		instructions: string,
 		responseSchema: JsonArraySchema,
-	): { availableInputTokens: number; maxItemsByOutput: number };
+	): { availableInputTokens: number; maxItemsByOutput: number; exceededOptimalContext: boolean };
 }

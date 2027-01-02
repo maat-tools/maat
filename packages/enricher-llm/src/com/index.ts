@@ -1,4 +1,10 @@
-import { defineEnricher, type Enricher, type EnricherOptions } from '@maat-tools/contracts';
+import {
+	defineEnricher,
+	type Enricher,
+	type EnricherOptions,
+	type Logger,
+	type PluginContext,
+} from '@maat-tools/contracts';
 import { type LLMConfig, LLMInteractor } from '@maat-tools/utils';
 import { FUNCTION_SIGNATURES_CAPABILITY, type FunctionSignature } from '@maat-tools/vocabulary';
 
@@ -64,8 +70,8 @@ export class CoMEnricherLLM
 	public needFacts = [FUNCTION_SIGNATURES_CAPABILITY] as const;
 	public provideFacts = [COM_ENRICHER_FACT_KEY] as const;
 
-	public constructor(config: LLMConfig) {
-		super(config);
+	public constructor(config: LLMConfig, logger: Logger) {
+		super(config, logger);
 	}
 
 	public async enrich(
@@ -85,11 +91,12 @@ export class CoMEnricherLLM
 			(sig) => new Set(sig.output.returnSites.map((site) => site.value)).size !== sig.output.returnSites.length,
 		);
 
-		const { items } = await this.batchedInteract<FunctionSignature, CoMAssessment>({
+		const { items } = await this.evaluateInBatches<FunctionSignature, CoMAssessment>({
 			items: duplicateReturnValueCandidates,
 			instructions: COM_INSTRUCTIONS,
 			responseSchema: COM_BATCH_RESPONSE_SCHEMA,
-			options,
+			useCache: options?.useCache,
+			onTokenUsage: options?.onTokenUsage,
 		});
 
 		const comCandidates = items
@@ -120,4 +127,6 @@ export class CoMEnricherLLM
 	}
 }
 
-export default defineEnricher((config: LLMConfig) => new CoMEnricherLLM(config));
+export default defineEnricher(
+	(config: LLMConfig, context: PluginContext) => new CoMEnricherLLM(config, context.logger),
+);

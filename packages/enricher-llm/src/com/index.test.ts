@@ -1,7 +1,18 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import type { EnricherOptions } from '@maat-tools/contracts';
+import { LOGGER_BRAND, type Logger, type TokenUsage } from '@maat-tools/contracts';
 import type { FunctionSignature } from '@maat-tools/vocabulary';
-import { CoMEnricherLLM } from './index';
+import createCoMEnricher, { CoMEnricherLLM } from './index';
+
+function createLogger(): Logger & { warnings: string[] } {
+	const warnings: string[] = [];
+	return {
+		[LOGGER_BRAND]: true,
+		warnings,
+		warn(message: string) {
+			warnings.push(message);
+		},
+	};
+}
 
 function makeSignature(overrides: { name: string; heterogeneous: boolean; returnValues: string[] }): FunctionSignature {
 	return {
@@ -25,24 +36,49 @@ function makeSignature(overrides: { name: string; heterogeneous: boolean; return
 	};
 }
 
-function createEnricher() {
-	return new CoMEnricherLLM({
-		provider: 'google',
-		model: 'gemini-3-5-flash',
-		apiKey: 'test-key',
-		maxInputTokens: 10_000,
-		maxOutputTokens: 10_000,
-	});
+function createEnricher(logger: Logger = createLogger()) {
+	return new CoMEnricherLLM(
+		{
+			provider: 'google',
+			model: 'gemini-3-5-flash',
+			apiKey: 'test-key',
+			maxInputTokens: 10_000,
+			maxOutputTokens: 10_000,
+		},
+		logger,
+	);
 }
 
-type BatchedInteractFn = (args: { items: FunctionSignature[]; options?: EnricherOptions }) => Promise<{
+type EvaluateInBatchesFn = (args: {
+	items: FunctionSignature[];
+	useCache?: boolean;
+	onTokenUsage?: (usage: TokenUsage) => void;
+}) => Promise<{
 	items: { item: FunctionSignature; result: { isCoM: boolean; reason: string } }[];
 }>;
 
 describe('CoMEnricherLLM', () => {
-	test('returns empty candidates without calling batchedInteract when all signatures are homogeneous', async () => {
+	test('factory forwards context.logger to CoMEnricherLLM', () => {
+		const logger = createLogger();
+		const enricher = createCoMEnricher(
+			{
+				provider: 'google',
+				model: 'gemini-3-5-flash',
+				apiKey: 'test-key',
+				maxInputTokens: 10_000,
+				maxOutputTokens: 10_000,
+				maxConcurrency: 8,
+			},
+			{ rootDir: '/tmp', logger },
+		);
+
+		expect(enricher).toBeInstanceOf(CoMEnricherLLM);
+		expect(logger.warnings.length).toBeGreaterThanOrEqual(1);
+	});
+
+	test('returns empty candidates without calling evaluateInBatches when all signatures are homogeneous', async () => {
 		const enricher = createEnricher();
-		const spy = spyOn(enricher as unknown as { batchedInteract: BatchedInteractFn }, 'batchedInteract');
+		const spy = spyOn(enricher as unknown as { evaluateInBatches: EvaluateInBatchesFn }, 'evaluateInBatches');
 
 		const result = await enricher.enrich({
 			functionSignatures: [
@@ -63,14 +99,16 @@ describe('CoMEnricherLLM', () => {
 		const homogeneousDup = makeSignature({ name: 'same', heterogeneous: false, returnValues: ['null', 'null'] });
 
 		let forwardedItems: FunctionSignature[] = [];
-		let forwardedOptions: EnricherOptions | undefined;
+		let forwardedUseCache: boolean | undefined;
+		let forwardedOnTokenUsage: ((usage: TokenUsage) => void) | undefined;
 		const onTokenUsage = () => {};
 		const spy = spyOn(
-			enricher as unknown as { batchedInteract: BatchedInteractFn },
-			'batchedInteract',
-		).mockImplementation(async ({ items, options }) => {
+			enricher as unknown as { evaluateInBatches: EvaluateInBatchesFn },
+			'evaluateInBatches',
+		).mockImplementation(async ({ items, useCache, onTokenUsage: callback }) => {
 			forwardedItems = items;
-			forwardedOptions = options;
+			forwardedUseCache = useCache;
+			forwardedOnTokenUsage = callback;
 			return {
 				items: [
 					{ item: duplicateA, result: { isCoM: true, reason: 'null encodes both missing and error' } },
@@ -83,11 +121,12 @@ describe('CoMEnricherLLM', () => {
 			{
 				functionSignatures: [duplicateA, uniqueHet, homogeneousDup, duplicateB],
 			},
-			{ onTokenUsage },
+			{ useCache: false, onTokenUsage },
 		);
 
 		expect(spy).toHaveBeenCalledTimes(1);
-		expect(forwardedOptions?.onTokenUsage).toBe(onTokenUsage);
+		expect(forwardedUseCache).toBe(false);
+		expect(forwardedOnTokenUsage).toBe(onTokenUsage);
 		expect(forwardedItems.map((sig) => sig.name)).toEqual(['findFirst', 'findSecond']);
 		expect(result).toEqual({
 			facts: {

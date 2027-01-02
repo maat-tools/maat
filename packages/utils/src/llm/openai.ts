@@ -19,10 +19,10 @@ type SupportedOpenAIConfig = OpenAILLMConfig | OpenAICompatibleLLMConfig;
 function createOpenAIClient(config: SupportedOpenAIConfig): OpenAI {
 	if (config.provider === LLMProvider.OpenAICompatible) {
 		const apiKey = resolveOpenAICompatibleApiKey(config);
-		return new OpenAI({ apiKey, baseURL: config.baseUrl });
+		return new OpenAI({ apiKey, baseURL: config.baseUrl, maxRetries: 0 });
 	}
 
-	return new OpenAI({ apiKey: config.apiKey });
+	return new OpenAI({ apiKey: config.apiKey, maxRetries: 0 });
 }
 
 export class OpenAIModel extends BaseLLMModel implements LLMModel {
@@ -70,7 +70,7 @@ export class OpenAIModel extends BaseLLMModel implements LLMModel {
 				usage: this.extractUsage({ usage: result.usage, prompt, text: response }),
 			};
 		} catch (e) {
-			throw new Error(`Error calling OpenAI model ${this.config.model}: ${e}`);
+			throw new Error(`Error calling OpenAI model ${this.config.model}: ${e}`, { cause: e });
 		}
 	}
 

@@ -86,6 +86,30 @@ describe('AnthropicModel', () => {
 			},
 		});
 	});
+	test('disables SDK retries and preserves error cause on rejection', async () => {
+		const model = new AnthropicModel({
+			provider: 'anthropic',
+			model: 'claude-sonnet-4-6',
+			apiKey: 'test-key',
+			maxInputTokens: 1000,
+			maxOutputTokens: 500,
+		});
+
+		expect(getAnthropicClient(model).maxRetries).toBe(0);
+
+		const originalError = Object.assign(new Error('rate limited'), { status: 429 });
+		spyOn(getAnthropicClient(model).messages, 'create').mockRejectedValue(originalError);
+
+		let caught: unknown;
+		try {
+			await model.call({ prompt: 'ping' });
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(Error);
+		expect((caught as Error).cause).toBe(originalError);
+	});
 });
 
 describe('OpenAIModel', () => {
@@ -212,7 +236,33 @@ describe('OpenAIModel', () => {
 			});
 
 			expect(getOpenAIClient(model).apiKey).toBe('not-needed');
+			expect(getOpenAIClient(model).maxRetries).toBe(0);
 		}
+	});
+
+	test('disables SDK retries and preserves error cause on rejection', async () => {
+		const model = new OpenAIModel({
+			provider: 'openai',
+			model: 'gpt-5-4',
+			apiKey: 'test-key',
+			maxInputTokens: 1000,
+			maxOutputTokens: 500,
+		});
+
+		expect(getOpenAIClient(model).maxRetries).toBe(0);
+
+		const originalError = Object.assign(new Error('upstream error'), { status: 502 });
+		spyOn(getOpenAIClient(model).chat.completions, 'create').mockRejectedValue(originalError);
+
+		let caught: unknown;
+		try {
+			await model.call({ prompt: 'ping' });
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(Error);
+		expect((caught as Error).cause).toBe(originalError);
 	});
 });
 
@@ -272,6 +322,29 @@ describe('GoogleModel', () => {
 				estimated: true,
 			},
 		});
+	});
+
+	test('preserves error cause on rejection', async () => {
+		const model = new GoogleModel({
+			provider: 'google',
+			model: 'gemini-3-5-flash',
+			apiKey: 'test-key',
+			maxInputTokens: 1000,
+			maxOutputTokens: 500,
+		});
+
+		const originalError = Object.assign(new Error('quota exceeded'), { status: 429 });
+		spyOn(getGoogleClient(model).models, 'generateContent').mockRejectedValue(originalError);
+
+		let caught: unknown;
+		try {
+			await model.call({ prompt: 'ping' });
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(Error);
+		expect((caught as Error).cause).toBe(originalError);
 	});
 });
 
@@ -354,5 +427,31 @@ describe('buildModelInstance validation', () => {
 				maxOutputTokens: 50,
 			} as unknown as LLMConfig),
 		).toThrow();
+	});
+
+	test('throws for invalid maxRetries or maxConcurrency and accepts valid values', () => {
+		const invalidConfigs: LLMConfig[] = [
+			{ provider: 'anthropic', model: 'claude-sonnet-4-6', maxInputTokens: 100, maxOutputTokens: 50, maxRetries: -1 },
+			{ provider: 'anthropic', model: 'claude-sonnet-4-6', maxInputTokens: 100, maxOutputTokens: 50, maxRetries: 1.5 },
+			{ provider: 'openai', model: 'gpt-5-4', maxInputTokens: 100, maxOutputTokens: 50, maxConcurrency: 0 },
+			{ provider: 'openai', model: 'gpt-5-4', maxInputTokens: 100, maxOutputTokens: 50, maxConcurrency: -2 },
+			{ provider: 'google', model: 'gemini-3-5-flash', maxInputTokens: 100, maxOutputTokens: 50, maxConcurrency: 2.5 },
+		];
+
+		for (const config of invalidConfigs) {
+			expect(() => buildModelInstance(config)).toThrow();
+		}
+
+		expect(() =>
+			buildModelInstance({
+				provider: 'anthropic',
+				model: 'claude-sonnet-4-6',
+				apiKey: 'test-key',
+				maxInputTokens: 100,
+				maxOutputTokens: 50,
+				maxRetries: 0,
+				maxConcurrency: 1,
+			}),
+		).not.toThrow();
 	});
 });

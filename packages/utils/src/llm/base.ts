@@ -1,5 +1,11 @@
 import type { JsonArraySchema, JsonSchema, LLMInput, ModelCapabilities } from './types';
 
+export const KEY_INSTRUCTIONS_SUFFIX =
+	'\n\nEach result object must include "_key": K where K is the key from the corresponding "--- Item N (key: K) ---" header.';
+
+const OPTIMAL_INPUT_CONTEXT_RATIO = 0.3;
+const MAX_INPUT_CONTEXT_RATIO = 0.9;
+
 export abstract class BaseLLMModel {
 	protected abstract modelCapabilities: ModelCapabilities;
 
@@ -39,11 +45,18 @@ export abstract class BaseLLMModel {
 	public computeBatchBudget(
 		instructions: string,
 		responseSchema: JsonArraySchema,
-	): { availableInputTokens: number; maxItemsByOutput: number } {
+	): { availableInputTokens: number; maxItemsByOutput: number; exceededOptimalContext: boolean } {
 		const caps = this.modelCapabilities;
-		const fixedTokens = this.calculatePromptSize(instructions);
-		const inputSafetyMargin = Math.ceil(caps.maxInputTokens * 0.1);
-		const availableInputTokens = caps.maxInputTokens - fixedTokens - inputSafetyMargin;
+		const fixedPrompt = `<instructions>${instructions}${KEY_INSTRUCTIONS_SUFFIX}</instructions>\n<context></context>`;
+		const fixedTokens = this.calculatePromptSize(fixedPrompt);
+
+		let availableInputTokens = Math.floor(caps.maxInputTokens * OPTIMAL_INPUT_CONTEXT_RATIO) - fixedTokens;
+		let exceededOptimalContext = false;
+
+		if (availableInputTokens <= 0) {
+			availableInputTokens = Math.floor(caps.maxInputTokens * MAX_INPUT_CONTEXT_RATIO) - fixedTokens;
+			exceededOptimalContext = true;
+		}
 
 		if (availableInputTokens <= 0) {
 			throw new Error('Fixed prompt exceeds available input token budget');
@@ -51,10 +64,17 @@ export abstract class BaseLLMModel {
 
 		const outputSafetyMargin = Math.ceil(caps.maxOutputTokens * 0.15);
 		const availableOutputTokens = caps.maxOutputTokens - outputSafetyMargin;
-		const estimatedOutputTokensPerItem = this.estimateSchemaTokens(responseSchema.items);
+		const wrappedItemSchema: JsonSchema = {
+			...responseSchema.items,
+			properties: {
+				_key: { type: 'string' },
+				...(responseSchema.items.properties ?? {}),
+			},
+		};
+		const estimatedOutputTokensPerItem = this.estimateSchemaTokens(wrappedItemSchema);
 		const maxItemsByOutput = Math.max(1, Math.floor(availableOutputTokens / estimatedOutputTokensPerItem));
 
-		return { availableInputTokens, maxItemsByOutput };
+		return { availableInputTokens, maxItemsByOutput, exceededOptimalContext };
 	}
 
 	protected buildStructuredOutputSchema(responseSchema: Record<string, unknown>): Record<string, unknown> {

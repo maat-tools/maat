@@ -48,7 +48,7 @@ export class GoogleModel extends BaseLLMModel implements LLMModel {
 				usage: this.extractUsage({ metadata: result.usageMetadata, prompt, text: response }),
 			};
 		} catch (e) {
-			throw new Error(`Error calling Google model ${this.config.model}: ${e}`);
+			throw new Error(`Error calling Google model ${this.config.model}: ${e}`, { cause: e });
 		}
 	}
 

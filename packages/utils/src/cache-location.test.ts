@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { LOGGER_BRAND, type Logger } from '@maat-tools/contracts';
 import { LLMInteractor } from './llm';
 import { BaseLLMModel } from './llm/base';
 import { BatchLLMRequest } from './llm/batch';
 import type { JsonArraySchema, LLMInput, LLMModel, LLMOutput, ModelCapabilities } from './llm/types';
+
+function createLogger(): Logger {
+	return {
+		[LOGGER_BRAND]: true,
+		warn() {},
+	};
+}
 
 const SCORE_SCHEMA: JsonArraySchema = {
 	type: 'array',
@@ -45,13 +53,16 @@ class TestInteractor extends LLMInteractor {
 	protected id: string;
 
 	public constructor(model: LLMModel, id: string) {
-		super({
-			provider: 'google',
-			model: 'gemini-3-5-flash',
-			apiKey: 'test-key',
-			maxInputTokens: 10_000,
-			maxOutputTokens: 10_000,
-		});
+		super(
+			{
+				provider: 'google',
+				model: 'gemini-3-5-flash',
+				apiKey: 'test-key',
+				maxInputTokens: 10_000,
+				maxOutputTokens: 10_000,
+			},
+			createLogger(),
+		);
 		this.id = id;
 		this.modelInstance = model;
 		(this as unknown as { batchRequest: BatchLLMRequest }).batchRequest = new BatchLLMRequest(model);
@@ -62,11 +73,11 @@ class TestInteractor extends LLMInteractor {
 	}
 
 	public run(items: FakeItem[], options?: { useCache?: boolean }) {
-		return this.batchedInteract<FakeItem, FakeResult>({
+		return this.evaluateInBatches<FakeItem, FakeResult>({
 			items,
 			instructions: 'Rate.',
 			responseSchema: SCORE_SCHEMA,
-			options,
+			useCache: options?.useCache,
 		});
 	}
 }

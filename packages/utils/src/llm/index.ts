@@ -1,13 +1,32 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import type { Logger } from '@maat-tools/contracts';
 import { LocalCache } from '../cache';
 import { AnthropicModel } from './anthropic';
 import { BatchLLMRequest } from './batch';
 import { GoogleModel } from './google';
 import { OpenAIModel } from './openai';
 import { type JsonArraySchema, type LLMConfig, type LLMModel, LLMProvider, type TokenUsage } from './types';
+import { isExternalProvider } from './validation';
 
 export * from './types';
+
+const DEFAULT_MAX_CONCURRENCY = 5;
+const DEFAULT_MAX_RETRIES = 3;
+const MAX_RECOMMENDED_EXTERNAL_LIMIT = 5;
+
+type BatchItem<TItem> = {
+	serialized: string;
+	identifier: string;
+	originalIndex: number;
+	original: TItem;
+};
+
+type IndexedResult<TItem, TResult> = {
+	originalIndex: number;
+	item: TItem;
+	result: TResult;
+};
 
 const MODEL_BUILDERS: Record<LLMProvider, (config: LLMConfig) => LLMModel> = {
 	[LLMProvider.Anthropic]: (config) => {
@@ -45,6 +64,7 @@ export function buildModelInstance(config: LLMConfig): LLMModel {
 
 export abstract class LLMInteractor {
 	protected config: LLMConfig;
+	protected logger: Logger;
 	protected modelInstance: LLMModel;
 	private batchRequest: BatchLLMRequest;
 
@@ -53,22 +73,28 @@ export abstract class LLMInteractor {
 	protected abstract id: string;
 	protected abstract serializeItem(item: unknown): string;
 
-	public constructor(config: LLMConfig) {
+	public constructor(config: LLMConfig, logger: Logger) {
 		this.config = config;
+		this.logger = logger;
 		this.modelInstance = buildModelInstance(config);
 		this.batchRequest = new BatchLLMRequest(this.modelInstance);
+		this.warnOnHighExternalLimits();
 	}
 
-	protected async batchedInteract<TItem, TResult>({
+	protected async evaluateInBatches<TItem, TResult>({
 		items,
 		instructions,
 		responseSchema,
-		options,
+		maxBatchSize,
+		useCache = true,
+		onTokenUsage,
 	}: {
 		items: TItem[];
 		instructions: string;
 		responseSchema: JsonArraySchema;
-		options?: { useCache?: boolean; onTokenUsage?: (usage: TokenUsage) => void };
+		maxBatchSize?: number;
+		useCache?: boolean;
+		onTokenUsage?: (usage: TokenUsage) => void;
 	}): Promise<{
 		items: {
 			item: TItem;
@@ -79,45 +105,34 @@ export abstract class LLMInteractor {
 			return { items: [] };
 		}
 
-		const useCache = options?.useCache ?? true;
-		const onTokenUsage = options?.onTokenUsage;
-
 		if (!useCache) {
-			const budget = this.modelInstance.computeBatchBudget(instructions, responseSchema);
-			const itemsForBatching = items.map((item, index) => ({
-				serialized: this.serializeItem(item),
-				identifier: this.createHash(this.serializeItem(item)),
-				orderingHash: this.createHash(String(index)),
-				originalIndex: index,
-				original: item,
-			}));
-			const batches = this.batchRequest.packBatchesBasedOnModelCapacity(itemsForBatching, budget);
+			const batchItems: BatchItem<TItem>[] = items.map((item, index) => {
+				const serialized = this.serializeItem(item);
+				return {
+					serialized,
+					identifier: this.createHash(serialized),
+					originalIndex: index,
+					original: item,
+				};
+			});
 
-			const batchResults = await Promise.all(
-				batches.map(async (batch) =>
-					this.batchRequest.executeBatch<
-						{ serialized: string; identifier: string; orderingHash: string; originalIndex: number; original: TItem },
-						TResult
-					>({
-						batch,
-						orderingHashes: batch.map((item) => item.orderingHash),
-						instructions,
-						responseSchema,
-						onTokenUsage,
-					}),
-				),
-			);
+			const freshEntries = await this.executeBatchesWithPool<TItem, TResult>({
+				batchItems,
+				instructions,
+				responseSchema,
+				maxBatchSize,
+				useCache: false,
+				onTokenUsage,
+			});
 
-			const flatResults = batchResults.flatMap((r) => r.result);
-
-			const sortedItems = flatResults
-				.sort((a, b) => a.item.originalIndex - b.item.originalIndex)
-				.map(({ item, result }) => ({ item: item.original, result }));
+			const sortedItems = freshEntries
+				.sort((a, b) => a.originalIndex - b.originalIndex)
+				.map(({ item, result }) => ({ item, result }));
 
 			return { items: sortedItems };
 		}
 
-		const CACHE_FOLDER = this.id;
+		const cacheFolder = this.id;
 		const provider = this.config.provider;
 		const model = this.config.model;
 
@@ -125,69 +140,168 @@ export abstract class LLMInteractor {
 			items.map(async (item, originalIndex) => {
 				const serialized = this.serializeItem(item);
 				const cacheKey = this.computeHashForCacheItem({ instructions, serialized, provider, model });
-				const cached = await this.cache.readCacheEntry<TResult>(join(CACHE_FOLDER, `${cacheKey}.json`));
+				const cached = await this.cache.readCacheEntry<TResult>(join(cacheFolder, `${cacheKey}.json`));
 
 				return { originalIndex, item, serialized, cacheKey, cached };
 			}),
 		);
 
-		const hits = indexed.filter((e) => e.cached !== null);
-		const missedItems = indexed.filter((e) => e.cached === null);
+		const hits: IndexedResult<TItem, TResult>[] = [];
+		const missedBatchItems: BatchItem<TItem>[] = [];
+		const usedKeys = new Set<string>();
 
-		const usedKeys = new Set([...hits.map((h) => h.cacheKey)]);
-
-		const freshEntries: { originalIndex: number; item: TItem; result: TResult }[] = [];
-
-		if (missedItems.length > 0) {
-			const budget = this.modelInstance.computeBatchBudget(instructions, responseSchema);
-			const itemsForBatching = missedItems.map((e) => ({
-				serialized: e.serialized,
-				identifier: e.cacheKey,
-				orderingHash: this.createHash(String(e.originalIndex)),
-				originalIndex: e.originalIndex,
-				original: e.item,
-			}));
-			const batches = this.batchRequest.packBatchesBasedOnModelCapacity(itemsForBatching, budget);
-
-			const batchResults = await Promise.all(
-				batches.map(async (batch) =>
-					this.batchRequest.executeBatch<
-						{ serialized: string; identifier: string; orderingHash: string; originalIndex: number; original: TItem },
-						TResult
-					>({
-						batch,
-						orderingHashes: batch.map((item) => item.orderingHash),
-						instructions,
-						responseSchema,
-						onTokenUsage,
-					}),
-				),
-			);
-
-			const flatResults = batchResults.flatMap((r) => r.result);
-
-			await Promise.all(
-				flatResults.map(({ item, result }) =>
-					this.cache.writeCacheEntry(CACHE_FOLDER, `${item.identifier}.json`, result),
-				),
-			);
-
-			flatResults.forEach(({ item, result }) => {
-				freshEntries.push({ originalIndex: item.originalIndex, item: item.original, result });
-				usedKeys.add(item.identifier);
-			});
+		for (const entry of indexed) {
+			usedKeys.add(entry.cacheKey);
+			if (entry.cached !== null) {
+				hits.push({ originalIndex: entry.originalIndex, item: entry.item, result: entry.cached });
+			} else {
+				missedBatchItems.push({
+					serialized: entry.serialized,
+					identifier: entry.cacheKey,
+					originalIndex: entry.originalIndex,
+					original: entry.item,
+				});
+			}
 		}
 
-		await this.cleanUpUnusedCacheEntries(usedKeys, CACHE_FOLDER);
+		const freshEntries =
+			missedBatchItems.length > 0
+				? await this.executeBatchesWithPool<TItem, TResult>({
+						batchItems: missedBatchItems,
+						instructions,
+						responseSchema,
+						maxBatchSize,
+						useCache: true,
+						onTokenUsage,
+					})
+				: [];
 
-		const sortedItems = [
-			...hits.map(({ originalIndex, item, cached }) => ({ originalIndex, item, result: cached as TResult })),
-			...freshEntries,
-		]
+		await this.cleanUpUnusedCacheEntries(usedKeys, cacheFolder);
+
+		const sortedItems = [...hits, ...freshEntries]
 			.sort((a, b) => a.originalIndex - b.originalIndex)
 			.map(({ item, result }) => ({ item, result }));
 
 		return { items: sortedItems };
+	}
+
+	private async executeBatchesWithPool<TItem, TResult>({
+		batchItems,
+		instructions,
+		responseSchema,
+		maxBatchSize,
+		useCache,
+		onTokenUsage,
+	}: {
+		batchItems: BatchItem<TItem>[];
+		instructions: string;
+		responseSchema: JsonArraySchema;
+		maxBatchSize?: number;
+		useCache: boolean;
+		onTokenUsage?: (usage: TokenUsage) => void;
+	}): Promise<IndexedResult<TItem, TResult>[]> {
+		const budget = this.modelInstance.computeBatchBudget(instructions, responseSchema);
+		if (budget.exceededOptimalContext) {
+			this.logger.warn(
+				`LLMInteractor: fixed prompt exceeds 30% optimal context window for model "${this.config.model}"; falling back to 90% limit (increased risk of reduced quality or hallucinations)`,
+			);
+		}
+
+		const batches = this.batchRequest.packBatches(batchItems, {
+			availableInputTokens: budget.availableInputTokens,
+			maxItemsByOutput: budget.maxItemsByOutput,
+			maxBatchSize,
+		});
+
+		const maxConcurrency = this.config.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY;
+		const maxRetries = this.config.maxRetries ?? DEFAULT_MAX_RETRIES;
+		const workerCount = Math.min(maxConcurrency, batches.length);
+		const results: IndexedResult<TItem, TResult>[] = [];
+		const cacheFolder = this.id;
+
+		let nextIndex = 0;
+		let hasFailed = false;
+		let firstError: unknown = null;
+
+		const runWorker = async (): Promise<void> => {
+			while (!hasFailed) {
+				const batchIndex = nextIndex;
+				if (batchIndex >= batches.length) {
+					return;
+				}
+				nextIndex += 1;
+
+				const batch = batches[batchIndex];
+				if (!batch) {
+					return;
+				}
+
+				try {
+					const { result } = await this.batchRequest.executeBatch<BatchItem<TItem>, TResult>({
+						batch,
+						instructions,
+						responseSchema,
+						onTokenUsage,
+						maxRetries,
+					});
+
+					if (useCache) {
+						await Promise.all(
+							result.map(({ item, result: itemResult }) =>
+								this.cache.writeCacheEntry(cacheFolder, `${item.identifier}.json`, itemResult),
+							),
+						);
+					}
+
+					for (const entry of result) {
+						results.push({
+							originalIndex: entry.item.originalIndex,
+							item: entry.item.original,
+							result: entry.result,
+						});
+					}
+				} catch (error) {
+					if (!hasFailed) {
+						hasFailed = true;
+						firstError = error;
+					}
+					return;
+				}
+			}
+		};
+
+		await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+		if (hasFailed) {
+			throw firstError;
+		}
+
+		return results;
+	}
+
+	private warnOnHighExternalLimits(): void {
+		if (!isExternalProvider(this.config)) {
+			return;
+		}
+
+		const exceeded: string[] = [];
+		const maxConcurrency = this.config.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY;
+		if (maxConcurrency > MAX_RECOMMENDED_EXTERNAL_LIMIT) {
+			exceeded.push(`maxConcurrency (${maxConcurrency})`);
+		}
+
+		const maxRetries = this.config.maxRetries ?? DEFAULT_MAX_RETRIES;
+		if (maxRetries > MAX_RECOMMENDED_EXTERNAL_LIMIT) {
+			exceeded.push(`maxRetries (${maxRetries})`);
+		}
+
+		if (exceeded.length === 0) {
+			return;
+		}
+
+		this.logger.warn(
+			`LLMInteractor: ${exceeded.join(' and ')} exceed recommended limit (${MAX_RECOMMENDED_EXTERNAL_LIMIT}) for external provider "${this.config.provider}"`,
+		);
 	}
 
 	private async cleanUpUnusedCacheEntries(usedKeys: Set<string>, dir: string): Promise<void> {

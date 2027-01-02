@@ -28,7 +28,7 @@ export class AnthropicModel extends BaseLLMModel implements LLMModel {
 			maxInputTokens: config.maxInputTokens,
 			maxOutputTokens: config.maxOutputTokens,
 		};
-		this.client = new Anthropic({ apiKey: config.apiKey });
+		this.client = new Anthropic({ apiKey: config.apiKey, maxRetries: 0 });
 	}
 
 	public async call(input: LLMInput): Promise<LLMOutput> {
@@ -64,7 +64,7 @@ export class AnthropicModel extends BaseLLMModel implements LLMModel {
 				usage: this.extractUsage({ usage: result.usage, prompt, text: response }),
 			};
 		} catch (e) {
-			throw new Error(`Error calling Anthropic model ${this.config.model}: ${e}`);
+			throw new Error(`Error calling Anthropic model ${this.config.model}: ${e}`, { cause: e });
 		}
 	}
 

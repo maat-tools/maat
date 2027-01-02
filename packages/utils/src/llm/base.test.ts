@@ -40,16 +40,38 @@ describe('BaseLLMModel', () => {
 		expect(model.isWithinTokenLimit('x'.repeat(12))).toBe(false); // 12 chars -> 3 tokens
 	});
 
-	test('computeBatchBudget reserves margins and returns positive budgets', () => {
+	test('computeBatchBudget caps input at 30% of maxInputTokens minus fixed prompt overhead', () => {
 		const model = new TestModel({ maxInputTokens: 1000, maxOutputTokens: 1000 });
-		const budget = model.computeBatchBudget('x'.repeat(40), SCORE_SCHEMA);
+		const instructions = 'x'.repeat(40);
+		const budget = model.computeBatchBudget(instructions, SCORE_SCHEMA);
+
+		expect(budget.exceededOptimalContext).toBe(false);
 		expect(budget.availableInputTokens).toBeGreaterThan(0);
-		expect(budget.availableInputTokens).toBeLessThan(1000);
+		expect(budget.availableInputTokens).toBeLessThan(Math.floor(1000 * 0.3) - model.calculatePromptSize(instructions));
 		expect(budget.maxItemsByOutput).toBeGreaterThan(0);
 	});
 
-	test('computeBatchBudget throws when the fixed prompt exceeds the input budget', () => {
-		const model = new TestModel({ maxInputTokens: 1, maxOutputTokens: 1000 });
+	test('computeBatchBudget includes _key property overhead in output schema estimation', () => {
+		const model = new TestModel({ maxInputTokens: 1000, maxOutputTokens: 200 });
+		const budget = model.computeBatchBudget('hi', SCORE_SCHEMA);
+		const schemaWithoutKeyEstimate = 13;
+		const availableOutputTokens = 200 - Math.ceil(200 * 0.15);
+		const maxWithoutKey = Math.floor(availableOutputTokens / schemaWithoutKeyEstimate);
+
+		expect(budget.maxItemsByOutput).toBeLessThan(maxWithoutKey);
+	});
+
+	test('computeBatchBudget falls back to 90% limit with exceededOptimalContext when 30% cannot fit fixed prompt', () => {
+		const model = new TestModel({ maxInputTokens: 150, maxOutputTokens: 1000 });
+		const budget = model.computeBatchBudget('x'.repeat(40), SCORE_SCHEMA);
+
+		expect(budget.exceededOptimalContext).toBe(true);
+		expect(budget.availableInputTokens).toBeGreaterThan(0);
+		expect(budget.availableInputTokens).toBeLessThan(Math.floor(150 * 0.9));
+	});
+
+	test('computeBatchBudget throws when the fixed prompt exceeds even the 90% input budget', () => {
+		const model = new TestModel({ maxInputTokens: 40, maxOutputTokens: 1000 });
 		expect(() => model.computeBatchBudget('x'.repeat(400), SCORE_SCHEMA)).toThrow(
 			'Fixed prompt exceeds available input token budget',
 		);
